@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react';
+import React, { useEffect, useLayoutEffect, useState, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { MediaSession, MultiSessionState } from '../../platform/media';
 import { mediaNext, mediaPrev, mediaSeek, selectMediaSession } from '../../platform';
@@ -30,8 +30,10 @@ export const MediaWidgetSurface: React.FC<Props> = ({ media, multiState, onSelec
   const durationRef = useRef<number>(media?.duration ?? 0);
   const isSeekingRef = useRef<boolean>(false);
   const seekPosRef = useRef<number | null>(null);
-  const seekGenTokenRef = useRef<number>(0);
-  const seekTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const isLive = !!media?.isLive || (!!media?.hasMedia && (!media.duration || media.duration <= 0));
+  const hasLiveElapsed = isLive && (media?.position ?? 0) > 0;
+  const canSeek = (!isLive && (media?.duration ?? 0) > 0 && media?.canSeek !== false) || hasLiveElapsed;
 
   const formatTime = useCallback((seconds?: number) => {
     if (seconds === undefined || isNaN(seconds) || seconds < 0) return '--:--';
@@ -50,33 +52,46 @@ export const MediaWidgetSurface: React.FC<Props> = ({ media, multiState, onSelec
     durationRef.current = media?.duration ?? 0;
   }, [media?.duration]);
 
-  // Register DOM elements to central timeline manager
+  // Register DOM elements to central timeline manager (re-run when live <-> seekable switches)
   useEffect(() => {
     const fillEl = progressFillRef.current;
     const labelEl = elapsedTimeLabelRef.current;
-    if (fillEl) mediaTimeline.registerFill(fillEl);
-    if (labelEl) mediaTimeline.registerLabel(labelEl);
+    if (fillEl && (!isLive || hasLiveElapsed)) mediaTimeline.registerFill(fillEl);
+    if (labelEl && (!isLive || hasLiveElapsed)) mediaTimeline.registerLabel(labelEl);
 
     return () => {
       if (fillEl) mediaTimeline.unregisterFill(fillEl);
       if (labelEl) mediaTimeline.unregisterLabel(labelEl);
     };
-  }, [media?.id]);
+  }, [media?.id, isLive, hasLiveElapsed]);
+
+  // Keep imperative progress fill and time label synchronized across React re-renders.
+  useLayoutEffect(() => {
+    mediaTimeline.refreshDom();
+  });
 
   // Calculate target position from pointer event
   const calculatePositionFromEvent = (e: React.PointerEvent | PointerEvent): number | null => {
-    if (!progressBarRef.current || durationRef.current <= 0) return null;
+    const range = isLive ? mediaTimeline.getLiveMaxPosition() : durationRef.current;
+    if (!progressBarRef.current || range <= 0) return null;
     const rect = progressBarRef.current.getBoundingClientRect();
+    if (rect.width <= 0) return null;
     const clickX = Math.min(Math.max(0, e.clientX - rect.left), rect.width);
-    return (clickX / rect.width) * durationRef.current;
+    return (clickX / rect.width) * range;
   };
 
   const handlePointerDown = (e: React.PointerEvent) => {
-    if (!media || durationRef.current <= 0) return;
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    const range = isLive ? mediaTimeline.getLiveMaxPosition() : durationRef.current;
+    if (!media || !canSeek || range <= 0) return;
 
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Continue even if pointer capture is unavailable
+    }
 
-    const token = ++seekGenTokenRef.current;
     isSeekingRef.current = true;
     setIsSeekingState(true);
 
@@ -85,16 +100,6 @@ export const MediaWidgetSurface: React.FC<Props> = ({ media, multiState, onSelec
       seekPosRef.current = pos;
       mediaTimeline.setSeeking(true, pos);
     }
-
-    if (seekTimeoutRef.current) clearTimeout(seekTimeoutRef.current);
-    seekTimeoutRef.current = setTimeout(() => {
-      if (seekGenTokenRef.current === token && isSeekingRef.current) {
-        isSeekingRef.current = false;
-        seekPosRef.current = null;
-        setIsSeekingState(false);
-        mediaTimeline.setSeeking(false, null);
-      }
-    }, 2000);
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
@@ -108,9 +113,12 @@ export const MediaWidgetSurface: React.FC<Props> = ({ media, multiState, onSelec
 
   const handlePointerUp = (e: React.PointerEvent) => {
     if (!isSeekingRef.current) return;
+    e.stopPropagation();
 
     try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
     } catch {
       // Ignore if capture was lost
     }
@@ -120,6 +128,8 @@ export const MediaWidgetSurface: React.FC<Props> = ({ media, multiState, onSelec
     if (finalPos !== null && media) {
       mediaTimeline.commitSeek(finalPos);
       mediaSeek(finalPos, media.id);
+    } else {
+      mediaTimeline.setSeeking(false, null);
     }
 
     isSeekingRef.current = false;
@@ -130,7 +140,9 @@ export const MediaWidgetSurface: React.FC<Props> = ({ media, multiState, onSelec
   const handlePointerCancel = (e: React.PointerEvent) => {
     if (!isSeekingRef.current) return;
     try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
     } catch {}
     isSeekingRef.current = false;
     seekPosRef.current = null;
@@ -138,13 +150,12 @@ export const MediaWidgetSurface: React.FC<Props> = ({ media, multiState, onSelec
     mediaTimeline.setSeeking(false, null);
   };
 
-  if (!media || !media.hasMedia) {
-    return (
-      <div className="media-widget-surface empty" onClick={(e) => e.stopPropagation()}>
-        <p>No media playing</p>
-      </div>
-    );
-  }
+  const prevTrackKeyRef = useRef<string>('');
+  const titleContainerRef = useRef<HTMLDivElement>(null);
+  const titleTextRef = useRef<HTMLHeadingElement>(null);
+  const [isTitleOverflowing, setIsTitleOverflowing] = useState(false);
+  const [marqueeShift, setMarqueeShift] = useState(0);
+  const [marqueeDuration, setMarqueeDuration] = useState(10);
 
   const cleanSourceName = (src?: string) => {
     if (!src) return "Media";
@@ -156,10 +167,9 @@ export const MediaWidgetSurface: React.FC<Props> = ({ media, multiState, onSelec
     return src.split('.')[0] || "Media";
   };
 
-  const displayTitle = media.title || media.album || cleanSourceName(media.source);
-  const displayArtist = media.artist || (media.title ? cleanSourceName(media.source) : undefined);
+  const displayTitle = media?.hasMedia ? (media.title || media.album || cleanSourceName(media.source)) : '';
+  const displayArtist = media?.hasMedia ? (media.artist || (media.title ? cleanSourceName(media.source) : undefined)) : undefined;
 
-  // Stable track identity computation (session ID + normalized track metadata)
   const getTrackKey = (session: MediaSession | null | undefined): string => {
     if (!session || !session.hasMedia) return 'no-media';
     const normTitle = (session.title || '').trim().toLowerCase();
@@ -170,15 +180,9 @@ export const MediaWidgetSurface: React.FC<Props> = ({ media, multiState, onSelec
   };
 
   const trackKey = getTrackKey(media);
-  const prevTrackKeyRef = useRef<string>('');
-
-  const titleContainerRef = useRef<HTMLDivElement>(null);
-  const titleTextRef = useRef<HTMLHeadingElement>(null);
-  const [isTitleOverflowing, setIsTitleOverflowing] = useState(false);
-  const [marqueeShift, setMarqueeShift] = useState(0);
-  const [marqueeDuration, setMarqueeDuration] = useState(10);
 
   useEffect(() => {
+    if (!media?.hasMedia) return;
     if (prevTrackKeyRef.current && prevTrackKeyRef.current !== trackKey && trackKey !== 'no-media') {
       console.log(`[TRACK ANIMATION] start session=${media.id} track=${displayTitle}`);
       const timer = setTimeout(() => {
@@ -187,12 +191,13 @@ export const MediaWidgetSurface: React.FC<Props> = ({ media, multiState, onSelec
       return () => clearTimeout(timer);
     }
     prevTrackKeyRef.current = trackKey;
-  }, [trackKey, media.id, displayTitle]);
+  }, [trackKey, media?.id, media?.hasMedia, displayTitle]);
 
   // Overflow measurement effect: runs only when track identity or displayed title changes
   useEffect(() => {
     setIsTitleOverflowing(false);
     setMarqueeShift(0);
+    if (!media?.hasMedia) return;
 
     const timer = setTimeout(() => {
       const container = titleContainerRef.current;
@@ -219,7 +224,15 @@ export const MediaWidgetSurface: React.FC<Props> = ({ media, multiState, onSelec
     }, 220);
 
     return () => clearTimeout(timer);
-  }, [trackKey, displayTitle]);
+  }, [trackKey, displayTitle, media?.hasMedia]);
+
+  if (!media || !media.hasMedia) {
+    return (
+      <div className="media-widget-surface empty" onClick={(e) => e.stopPropagation()}>
+        <p>No media playing</p>
+      </div>
+    );
+  }
 
   const allSessions = multiState?.sessions || [];
 
@@ -301,28 +314,83 @@ export const MediaWidgetSurface: React.FC<Props> = ({ media, multiState, onSelec
           {subline}
 
           <div className="media-progress-wrapper">
-            <div 
-              className={`media-progress-container ${isSeekingState ? 'seeking' : ''}`}
-              onPointerDown={handlePointerDown}
-              onPointerMove={handlePointerMove}
-              onPointerUp={handlePointerUp}
-              onPointerCancel={handlePointerCancel}
-              data-no-drag="true"
-            >
-              <div className="media-progress-bar" ref={progressBarRef}>
-                <div 
-                  className="media-progress-fill" 
-                  ref={progressFillRef}
-                  style={{ width: '0%' }}
-                >
-                  <div className="media-progress-thumb" />
+            {isLive ? (
+              <>
+                {hasLiveElapsed ? (
+                  <div
+                    className={`media-progress-container live-seekable ${isSeekingState ? 'seeking' : ''}`}
+                    onPointerDown={handlePointerDown}
+                    onPointerMove={handlePointerMove}
+                    onPointerUp={handlePointerUp}
+                    onPointerCancel={handlePointerCancel}
+                    data-no-drag="true"
+                  >
+                    <div className="media-progress-bar live" ref={progressBarRef}>
+                      <div className="media-progress-fill live" ref={progressFillRef}>
+                        <div className="media-progress-thumb" />
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="media-progress-container live" aria-label="Live stream" data-no-drag="true">
+                    <div className="media-progress-bar live">
+                      <div className="media-progress-live-fill" />
+                    </div>
+                  </div>
+                )}
+                <div className="media-time-labels">
+                  {hasLiveElapsed ? <span ref={elapsedTimeLabelRef} /> : <span className="media-live-caption">Live stream</span>}
+                  {hasLiveElapsed ? (
+                    <button
+                      type="button"
+                      className="media-surface-live-badge clickable"
+                      title="Jump to live edge"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const edge = mediaTimeline.getLiveMaxPosition();
+                        if (edge > 0) {
+                          mediaTimeline.commitSeek(edge);
+                          mediaSeek(edge, media.id);
+                        }
+                      }}
+                      data-no-drag="true"
+                    >
+                      <span className="media-live-dot" />
+                      LIVE
+                    </button>
+                  ) : (
+                    <span className="media-surface-live-badge">
+                      <span className="media-live-dot" />
+                      LIVE
+                    </span>
+                  )}
                 </div>
-              </div>
-            </div>
-            <div className="media-time-labels">
-              <span ref={elapsedTimeLabelRef}>{formatTime(media.position)}</span>
-              <span>{formatTime(media.duration)}</span>
-            </div>
+              </>
+            ) : (
+              <>
+                <div
+                  className={`media-progress-container ${isSeekingState ? 'seeking' : ''} ${canSeek ? '' : 'disabled'}`}
+                  onPointerDown={handlePointerDown}
+                  onPointerMove={handlePointerMove}
+                  onPointerUp={handlePointerUp}
+                  onPointerCancel={handlePointerCancel}
+                  data-no-drag="true"
+                >
+                  <div className="media-progress-bar" ref={progressBarRef}>
+                    <div
+                      className="media-progress-fill"
+                      ref={progressFillRef}
+                    >
+                      <div className="media-progress-thumb" />
+                    </div>
+                  </div>
+                </div>
+                <div className="media-time-labels">
+                  <span ref={elapsedTimeLabelRef} />
+                  <span>{formatTime(media.duration)}</span>
+                </div>
+              </>
+            )}
           </div>
 
           <div className="media-controls">

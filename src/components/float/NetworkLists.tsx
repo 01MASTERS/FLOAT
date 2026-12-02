@@ -237,7 +237,7 @@ export const BluetoothList: React.FC<{ onBack: () => void; connected: string[] }
             key={d.name}
             type="button"
             className={`nl-row ${d.connected ? "connected" : ""}`}
-            title={d.connected ? "Connected" : "Connect using the Windows device flyout"}
+            title={d.connected ? "Connected" : "Connect using the Windows Bluetooth flyout"}
             onClick={(e) => {
               e.stopPropagation();
               if (!d.connected) openSettingsPage("connect-devices");
@@ -250,7 +250,7 @@ export const BluetoothList: React.FC<{ onBack: () => void; connected: string[] }
           </button>
         ))}
       </div>
-      <div className="nl-footnote">Windows only lets its own flyout connect a paired device, so Connect… opens it.</div>
+      <div className="nl-footnote">Windows only lets its own Bluetooth flyout connect a paired device, so Connect… opens it.</div>
     </div>
   );
 };

@@ -121,6 +121,7 @@ pub fn run() {
             sysmon::get_current_audio_device,
             sysstats::get_system_stats,
             weather::get_weather,
+            weather::search_weather_locations,
             calendar::get_calendar_events,
             connectivity::get_connectivity,
             connectivity::set_radio,

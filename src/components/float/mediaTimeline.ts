@@ -3,10 +3,12 @@ export class MediaTimelineManager {
   private syncTimestamp = performance.now();
   private isPlaying = false;
   private duration = 0;
-  
+  private isLive = false;
+  private liveMaxPos = 0;
+
   private isSeeking = false;
   private seekPos: number | null = null;
-  
+
   private currentSessionId: string | undefined = undefined;
   private currentTitle: string | undefined = undefined;
 
@@ -20,9 +22,9 @@ export class MediaTimelineManager {
     title: string | undefined,
     position: number,
     duration: number,
-    isPlaying: boolean
+    isPlaying: boolean,
+    isLive = false
   ) {
-
     const isSessionChange = this.currentSessionId !== sessionId;
     const isTrackChange = !isSessionChange && this.currentTitle !== title;
 
@@ -34,13 +36,14 @@ export class MediaTimelineManager {
       this.syncTimestamp = performance.now();
       this.isPlaying = isPlaying;
       this.duration = duration;
+      this.isLive = isLive;
+      this.liveMaxPos = isLive ? Math.max(0, position) : 0;
       this.lastRenderedSec = -1;
       this.isSeeking = false;
       this.seekPos = null;
 
-      // Immediate synchronous render for the new session snapshot
       this.updateFills();
-      this.updateLabels();
+      this.updateLabels(true);
     } else if (isTrackChange) {
       console.log(`[MEDIA TIMELINE] track-change: "${this.currentTitle || ""}" -> "${title || ""}"`);
       this.currentTitle = title;
@@ -48,38 +51,36 @@ export class MediaTimelineManager {
       this.syncTimestamp = performance.now();
       this.isPlaying = isPlaying;
       this.duration = duration;
+      this.isLive = isLive;
+      this.liveMaxPos = isLive ? Math.max(0, position) : 0;
       this.lastRenderedSec = -1;
       this.isSeeking = false;
       this.seekPos = null;
 
-      // Immediate synchronous render for new track metadata
       this.updateFills();
-      this.updateLabels();
-    } else {
-      // Periodic resync from GSMTC updates (only sync if not currently seeking)
-      if (!this.isSeeking) {
-        const wasPlaying = this.isPlaying;
-        if (wasPlaying !== isPlaying) {
-          if (isPlaying) {
-            console.log(`[MEDIA TIMELINE] resume`);
-          } else {
-            console.log(`[MEDIA TIMELINE] pause`);
-          }
-        }
-
-        // Always log a sync message if position or playing state changed significantly
-        if (Math.abs(this.basePosition - position) > 0.5 || wasPlaying !== isPlaying) {
-          console.log(`[MEDIA TIMELINE] sync position=${position} isPlaying=${isPlaying}`);
-        }
-
-        this.basePosition = position;
-        this.syncTimestamp = performance.now();
-        this.isPlaying = isPlaying;
-        this.duration = duration;
-
-        this.updateFills();
-        this.updateLabels();
+      this.updateLabels(true);
+    } else if (!this.isSeeking) {
+      const wasPlaying = this.isPlaying;
+      if (wasPlaying !== isPlaying) {
+        console.log(isPlaying ? `[MEDIA TIMELINE] resume` : `[MEDIA TIMELINE] pause`);
       }
+      if (Math.abs(this.basePosition - position) > 0.5 || wasPlaying !== isPlaying || this.isLive !== isLive) {
+        console.log(`[MEDIA TIMELINE] sync position=${position} isPlaying=${isPlaying} isLive=${isLive}`);
+      }
+
+      this.basePosition = position;
+      this.syncTimestamp = performance.now();
+      this.isPlaying = isPlaying;
+      this.duration = duration;
+      this.isLive = isLive;
+      if (isLive) {
+        this.liveMaxPos = Math.max(this.liveMaxPos, position);
+      } else {
+        this.liveMaxPos = 0;
+      }
+
+      this.updateFills();
+      this.updateLabels(true);
     }
 
     this.checkStateAndStartStopRAF();
@@ -99,7 +100,7 @@ export class MediaTimelineManager {
     // During seek, visually update elements immediately to match pointer location
     if (isSeeking && seekPos !== null) {
       this.updateFills();
-      this.updateLabels();
+      this.updateLabels(true);
     }
 
     this.checkStateAndStartStopRAF();
@@ -112,7 +113,7 @@ export class MediaTimelineManager {
     this.isSeeking = false;
     this.seekPos = null;
     this.updateFills();
-    this.updateLabels();
+    this.updateLabels(true);
     this.checkStateAndStartStopRAF();
   }
 
@@ -129,7 +130,7 @@ export class MediaTimelineManager {
 
   public registerLabel(el: HTMLElement) {
     this.labels.add(el);
-    this.updateLabels();
+    this.writeLabel(el, this.getCurrentPosition());
     this.checkStateAndStartStopRAF();
   }
 
@@ -138,21 +139,36 @@ export class MediaTimelineManager {
     this.checkStateAndStartStopRAF();
   }
 
+  public refreshDom() {
+    this.updateFills();
+    this.updateLabels(true);
+  }
+
+  public getLiveMaxPosition(): number {
+    return Math.max(this.liveMaxPos, this.getCurrentPosition());
+  }
+
   public getCurrentPosition(): number {
     if (this.isSeeking && this.seekPos !== null) {
       return this.seekPos;
     }
     let current = this.basePosition;
-    if (this.isPlaying && this.duration > 0) {
+    if (this.isPlaying) {
       const elapsed = (performance.now() - this.syncTimestamp) / 1000;
-      current = Math.min(this.duration, Math.max(0, this.basePosition + elapsed));
+      if (this.duration > 0 && !this.isLive) {
+        current = Math.min(this.duration, Math.max(0, this.basePosition + elapsed));
+      } else if (this.isLive && this.basePosition > 0) {
+        current = Math.max(0, this.basePosition + elapsed);
+        this.liveMaxPos = Math.max(this.liveMaxPos, current);
+      }
     }
     return current;
   }
 
   private checkStateAndStartStopRAF() {
     const hasConsumers = this.fills.size > 0 || this.labels.size > 0;
-    const shouldRun = this.isPlaying && this.duration > 0 && hasConsumers && !this.isSeeking;
+    const canAdvance = (this.duration > 0 && !this.isLive) || (this.isLive && this.basePosition > 0);
+    const shouldRun = this.isPlaying && canAdvance && hasConsumers && !this.isSeeking;
 
     if (shouldRun && !this.animFrameId) {
       this.startRAF();
@@ -179,7 +195,7 @@ export class MediaTimelineManager {
     }
     // Final static render to lock visual positions exactly on pause/stop values
     this.updateFills();
-    this.updateLabels();
+    this.updateLabels(true);
   }
 
   private formatTime(seconds?: number): string {
@@ -196,7 +212,12 @@ export class MediaTimelineManager {
 
   private updateFills() {
     const pos = this.getCurrentPosition();
-    const pct = this.duration > 0 ? Math.min(100, Math.max(0, (pos / this.duration) * 100)) : 0;
+    let pct = 0;
+    if (this.isLive) {
+      pct = this.liveMaxPos > 0 ? Math.min(100, Math.max(0, (pos / this.liveMaxPos) * 100)) : 100;
+    } else if (this.duration > 0) {
+      pct = Math.min(100, Math.max(0, (pos / this.duration) * 100));
+    }
     for (const fill of this.fills) {
       if (fill.isConnected) {
         fill.style.width = `${pct}%`;
@@ -206,18 +227,21 @@ export class MediaTimelineManager {
     }
   }
 
-  private updateLabels() {
+  private writeLabel(label: HTMLElement, pos: number) {
+    if (label.isConnected) {
+      label.textContent = this.formatTime(pos);
+    } else {
+      this.labels.delete(label);
+    }
+  }
+
+  private updateLabels(force = false) {
     const pos = this.getCurrentPosition();
     const sec = Math.floor(pos);
-    if (sec !== this.lastRenderedSec) {
+    if (force || sec !== this.lastRenderedSec) {
       this.lastRenderedSec = sec;
-      const formatted = this.formatTime(pos);
       for (const label of this.labels) {
-        if (label.isConnected) {
-          label.textContent = formatted;
-        } else {
-          this.labels.delete(label);
-        }
+        this.writeLabel(label, pos);
       }
     }
   }

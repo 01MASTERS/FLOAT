@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
-import { ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, Search, X } from "lucide-react";
 import { ALL_SECTIONS, requestUpdateCheck, Section, SECTIONS } from "./pages";
 import { HighlightContext } from "./controls";
 import "./settings.css";
@@ -177,6 +177,15 @@ export const SettingsApp: React.FC = () => {
             <ChevronRight size={17} strokeWidth={2.2} />
           </button>
           <h1 data-tauri-drag-region>{section.title}</h1>
+          <button
+            type="button"
+            className="sw-close-btn"
+            aria-label="Close settings"
+            title="Close"
+            onClick={() => win()?.close()}
+          >
+            <X size={16} strokeWidth={2.1} />
+          </button>
         </div>
         <div className="sw-scroll" ref={scrollRef}>
           <div className="sw-page" key={section.id}>

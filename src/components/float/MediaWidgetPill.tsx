@@ -18,10 +18,13 @@ export const MediaWidgetPill: React.FC<Props> = ({ media, sessionCount = 1, isPr
   const [playing, togglePlay] = usePlayPause(media);
   const fillRef = useRef<HTMLDivElement>(null);
 
+  const isLive = !!media.isLive || (media.hasMedia && (!media.duration || media.duration <= 0));
+  const hasProgressBar = !isLive && (media.duration ?? 0) > 0;
+
   // Register preview progress bar element to central timeline manager
   useEffect(() => {
     const el = fillRef.current;
-    if (el) {
+    if (el && hasProgressBar) {
       mediaTimeline.registerFill(el);
     }
     return () => {
@@ -29,7 +32,7 @@ export const MediaWidgetPill: React.FC<Props> = ({ media, sessionCount = 1, isPr
         mediaTimeline.unregisterFill(el);
       }
     };
-  }, [media.id]);
+  }, [media.id, hasProgressBar]);
 
   if (!media.hasMedia) return null;
 
@@ -158,6 +161,13 @@ export const MediaWidgetPill: React.FC<Props> = ({ media, sessionCount = 1, isPr
       </motion.div>
 
       <motion.div layoutId="media-indicator" className="media-pill-right">
+        {isLive && (
+          <span className="media-pill-live-badge" title="Live stream" aria-label="Live stream">
+            <span className="media-live-dot" />
+            LIVE
+          </span>
+        )}
+
         {sessionCount > 1 && (
           <span className="multi-session-badge" title={`${sessionCount} sessions active`}>
             ●{sessionCount}
@@ -181,15 +191,18 @@ export const MediaWidgetPill: React.FC<Props> = ({ media, sessionCount = 1, isPr
         </button>
       </motion.div>
 
-      {(media.duration ?? 0) > 0 && (
+      {hasProgressBar ? (
         <div className={`media-pill-progress-overlay ${isPreview ? 'preview-visible' : ''}`}>
-          <div 
+          <div
             ref={fillRef}
-            className="media-pill-progress-fill" 
-            style={{ width: '0%' }} 
+            className="media-pill-progress-fill"
           />
         </div>
-      )}
+      ) : isLive && isPreview ? (
+        <div className="media-pill-progress-overlay live preview-visible">
+          <div className="media-pill-progress-fill live" />
+        </div>
+      ) : null}
     </motion.div>
   );
 };

@@ -190,19 +190,28 @@ pub async fn set_radio(app: AppHandle, kind: String, on: bool) -> Result<Connect
     Ok(state)
 }
 
+fn settings_page_uri(page: &str, win_build: u32) -> Result<String, String> {
+    const PAGES: [&str; 6] = ["network-wifi", "bluetooth", "sound", "quiethours", "batterysaver", "notifications"];
+    // On Windows 11, ms-settings-connectabledevices:devicediscovery opens the
+    // Cast (wireless display) flyout instead of Bluetooth; the Quick Settings
+    // Bluetooth flyout lives at ms-actioncenter:controlcenter/bluetooth.
+    if page == "connect-devices" {
+        if win_build >= 22000 {
+            Ok("ms-actioncenter:controlcenter/bluetooth".to_string())
+        } else {
+            Ok("ms-settings-connectabledevices:devicediscovery".to_string())
+        }
+    } else if PAGES.contains(&page) {
+        Ok(format!("ms-settings:{page}"))
+    } else {
+        Err("unknown settings page".into())
+    }
+}
+
 /// Open a Windows Settings page. Only known pages are allowed.
 #[tauri::command]
 pub fn open_settings_page(page: String) -> Result<(), String> {
-    const PAGES: [&str; 6] = ["network-wifi", "bluetooth", "sound", "quiethours", "batterysaver", "notifications"];
-    // "connect-devices" is the Windows connect flyout (Win+K): the supported
-    // way to connect an already-paired Bluetooth audio device.
-    let uri = if page == "connect-devices" {
-        "ms-settings-connectabledevices:devicediscovery".to_string()
-    } else if PAGES.contains(&page.as_str()) {
-        format!("ms-settings:{page}")
-    } else {
-        return Err("unknown settings page".into());
-    };
+    let uri = settings_page_uri(&page, crate::settingswin::windows_build())?;
     std::process::Command::new("explorer")
         .arg(uri)
         .spawn()
@@ -395,5 +404,19 @@ mod tests {
             }
             Err(e) => println!("wifi unavailable: {e}"),
         }
+    }
+
+    #[test]
+    fn resolves_settings_page_uris() {
+        assert_eq!(
+            settings_page_uri("connect-devices", 26200).unwrap(),
+            "ms-actioncenter:controlcenter/bluetooth"
+        );
+        assert_eq!(
+            settings_page_uri("connect-devices", 19045).unwrap(),
+            "ms-settings-connectabledevices:devicediscovery"
+        );
+        assert_eq!(settings_page_uri("bluetooth", 26200).unwrap(), "ms-settings:bluetooth");
+        assert!(settings_page_uri("unknown-page", 26200).is_err());
     }
 }

@@ -185,6 +185,7 @@ const FloatShell: React.FC = () => {
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [notificationState, setNotificationState] = useState<OrbNotificationState | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const notificationsRef = useRef<NotificationItem[]>([]);
   const [notificationPreviewOpen, setNotificationPreviewOpen] = useState(false);
   const [quickActionsOpen, setQuickActionsOpen] = useState(false);
   const [focusState, setFocusState] = useState<OrbFocusState | null>(null);
@@ -580,7 +581,9 @@ const FloatShell: React.FC = () => {
 
     if (typeof notifId === "number") {
       removeNotification(notifId);
-      setNotifications((prev) => prev.filter((n) => n.id !== notifId));
+      const remaining = notificationsRef.current.filter((n) => n.id !== notifId);
+      notificationsRef.current = remaining;
+      setNotifications(remaining);
     }
     dismissKind("notification");
     setNotificationPreviewOpen(false);
@@ -588,30 +591,32 @@ const FloatShell: React.FC = () => {
 
   const handleDismissNotificationItem = useCallback((id: number) => {
     removeNotification(id);
-    setNotifications((prev) => {
-      const remaining = prev.filter((n) => n.id !== id);
-      if (remaining.length === 0) {
-        setNotificationState({ hasNotification: false, isNew: false });
-      } else {
-        const next = remaining[0];
-        setNotificationState({
-          hasNotification: true,
-          isNew: false,
-          appId: next.appId,
-          appName: next.appName,
-          iconUrl: next.iconUrl,
-          title: next.title,
-          body: next.body,
-          notificationId: next.id,
-          launchArgs: next.launchArgs,
-        });
-      }
-      return remaining;
-    });
-  }, []);
+    const remaining = notificationsRef.current.filter((n) => n.id !== id);
+    notificationsRef.current = remaining;
+    setNotifications(remaining);
+    if (remaining.length === 0) {
+      dismissKind("notification");
+      setNotificationPreviewOpen(false);
+      setNotificationState({ hasNotification: false, isNew: false });
+    } else {
+      const next = remaining[0];
+      setNotificationState({
+        hasNotification: true,
+        isNew: false,
+        appId: next.appId,
+        appName: next.appName,
+        iconUrl: next.iconUrl,
+        title: next.title,
+        body: next.body,
+        notificationId: next.id,
+        launchArgs: next.launchArgs,
+      });
+    }
+  }, [dismissKind]);
 
   const handleClearAllNotifications = useCallback(() => {
     clearAllNotifications();
+    notificationsRef.current = [];
     setNotifications([]);
     setNotificationState({
       hasNotification: false,
@@ -636,7 +641,9 @@ const FloatShell: React.FC = () => {
           : notificationState?.notificationId;
       if (typeof notifId === "number") {
         removeNotification(notifId);
-        setNotifications((prev) => prev.filter((n) => n.id !== notifId));
+        const remaining = notificationsRef.current.filter((n) => n.id !== notifId);
+        notificationsRef.current = remaining;
+        setNotifications(remaining);
       }
       dismissKind("notification");
       return;
@@ -899,7 +906,8 @@ const FloatShell: React.FC = () => {
         let changed = false;
         const updated = prev.sessions.map((sess) => {
           if (sess.id === payload.id) {
-            if (sess.position === payload.position && sess.duration === payload.duration) {
+            const nextLive = payload.isLive ?? sess.isLive;
+            if (sess.position === payload.position && sess.duration === payload.duration && sess.isLive === nextLive) {
               return sess;
             }
             changed = true;
@@ -907,6 +915,7 @@ const FloatShell: React.FC = () => {
               ...sess,
               position: payload.position,
               duration: payload.duration,
+              isLive: nextLive,
             };
           }
           return sess;
@@ -932,6 +941,49 @@ const FloatShell: React.FC = () => {
   // The notification behind the current call banner, if any.
   const callNotificationRef = useRef<number | null>(null);
 
+  const syncNotificationSnapshot = useCallback((items: NotificationItem[]) => {
+    notificationsRef.current = items;
+    setNotifications(items);
+    if (items.length === 0) {
+      if (notificationTimerRef.current) {
+        clearTimeout(notificationTimerRef.current);
+        notificationTimerRef.current = null;
+      }
+      dismissKind("notification");
+      if (callNotificationRef.current !== null) {
+        callNotificationRef.current = null;
+        dismissKind("call");
+      }
+      setNotificationPreviewOpen(false);
+      setNotificationState({ hasNotification: false, isNew: false });
+    } else {
+      const latest = items[0];
+      setNotificationState((prev) => ({
+        hasNotification: true,
+        isNew: prev?.isNew ?? false,
+        appId: latest?.appId,
+        appName: latest?.appName,
+        iconUrl: latest?.iconUrl,
+        title: latest?.title,
+        body: latest?.body,
+        notificationId: latest?.id,
+        launchArgs: latest?.launchArgs,
+      }));
+    }
+  }, [dismissKind]);
+
+  // Reconcile notifications when the panel opens in case Windows dismissed them externally.
+  useEffect(() => {
+    if (!isExpanded) return;
+    let active = true;
+    getActiveNotifications().then((items) => {
+      if (active) syncNotificationSnapshot(items);
+    });
+    return () => {
+      active = false;
+    };
+  }, [isExpanded, syncNotificationSnapshot]);
+
   // Listen to Windows notification presence events
   useEffect(() => {
     let isMounted = true;
@@ -941,44 +993,45 @@ const FloatShell: React.FC = () => {
       if (!isMounted) return;
       const cfg = settingsRef.current;
 
-      // 1. Update persistent notification collection
+      // 1. Update persistent notification collection deterministically
+      let next = notificationsRef.current;
       if (payload.initialItems) {
-        setNotifications(payload.initialItems);
+        next = payload.initialItems;
       }
-
       if (payload.item) {
         const incomingItem = payload.item;
-        setNotifications((prev) => {
-          const exists = prev.some((n) => n.id === incomingItem.id);
-          if (exists) {
-            return prev.map((n) => (n.id === incomingItem.id ? incomingItem : n));
-          }
-          return [incomingItem, ...prev];
-        });
+        const exists = next.some((n) => n.id === incomingItem.id);
+        next = exists
+          ? next.map((n) => (n.id === incomingItem.id ? incomingItem : n))
+          : [incomingItem, ...next];
       }
-
-      if (payload.removedId) {
+      if (payload.removedId !== undefined) {
         const remId = payload.removedId;
         // Answered, declined or missed: the ringing banner goes too.
         if (remId === callNotificationRef.current) {
           callNotificationRef.current = null;
           dismissKind("call");
         }
-        setNotifications((prev) => prev.filter((n) => n.id !== remId));
+        next = next.filter((n) => n.id !== remId);
       }
+      if (!payload.hasNotification) {
+        next = [];
+      }
+      notificationsRef.current = next;
+      setNotifications(next);
 
       // 2. Presence indicator, and a transient activity for new arrivals
-      if (payload.hasNotification) {
+      if (payload.hasNotification && next.length > 0) {
         setNotificationState({
           hasNotification: true,
           isNew: payload.isNew,
-          appId: payload.item?.appId,
-          appName: payload.appName,
-          iconUrl: payload.item?.iconUrl || payload.iconUrl,
-          title: payload.title,
-          body: payload.body,
-          notificationId: payload.item?.id,
-          launchArgs: payload.item?.launchArgs,
+          appId: payload.item?.appId ?? next[0]?.appId,
+          appName: payload.appName ?? next[0]?.appName,
+          iconUrl: payload.item?.iconUrl || payload.iconUrl || next[0]?.iconUrl,
+          title: payload.title ?? next[0]?.title,
+          body: payload.body ?? next[0]?.body,
+          notificationId: payload.item?.id ?? next[0]?.id,
+          launchArgs: payload.item?.launchArgs ?? next[0]?.launchArgs,
         });
 
         const item = payload.item;
@@ -1073,9 +1126,8 @@ const FloatShell: React.FC = () => {
     // The native seed event fires during startup, usually before this
     // listener exists, so fetch the current list explicitly.
     getActiveNotifications().then((items) => {
-      if (!isMounted || items.length === 0) return;
-      setNotifications((prev) => (prev.length > 0 ? prev : items));
-      setNotificationState((prev) => prev ?? { hasNotification: true, isNew: false });
+      if (!isMounted) return;
+      syncNotificationSnapshot(items);
     });
 
     return () => {
@@ -1085,7 +1137,7 @@ const FloatShell: React.FC = () => {
       }
       unlisten?.();
     };
-  }, [show, dismissKind]);
+  }, [show, dismissKind, syncNotificationSnapshot]);
 
   // Listen to Windows Focus / Quiet Hours presence events
   useEffect(() => {
@@ -1171,7 +1223,8 @@ const FloatShell: React.FC = () => {
         target.title,
         target.position ?? 0,
         target.duration ?? 0,
-        target.isPlaying
+        target.isPlaying,
+        !!target.isLive
       );
     }
     selectMediaSession(sessionId);
@@ -1185,12 +1238,13 @@ const FloatShell: React.FC = () => {
         activeMedia.title,
         activeMedia.position ?? 0,
         activeMedia.duration ?? 0,
-        activeMedia.isPlaying
+        activeMedia.isPlaying,
+        !!activeMedia.isLive
       );
     } else {
-      mediaTimeline.sync(undefined, undefined, 0, 0, false);
+      mediaTimeline.sync(undefined, undefined, 0, 0, false, false);
     }
-  }, [activeMedia?.id, activeMedia?.title, activeMedia?.position, activeMedia?.duration, activeMedia?.isPlaying]);
+  }, [activeMedia?.id, activeMedia?.title, activeMedia?.position, activeMedia?.duration, activeMedia?.isPlaying, activeMedia?.isLive]);
 
   // Hover comes from the native hit-test monitor: the window is click-through
   // outside the island, so DOM pointerenter/leave are not reliable.
@@ -1779,18 +1833,22 @@ const FloatShell: React.FC = () => {
     show({ kind: "focus", id: "focus", priority: ActivityPriority.focus, active: status === "active" }, STATUS_HUD_MS);
   }, [focusState?.status, show]);
 
+  const effectiveNotificationState: OrbNotificationState | null =
+    notifications.length > 0 && notificationState?.hasNotification ? notificationState : null;
+
   const pillNotification: OrbNotificationState | null =
     primary?.kind === "notification"
       ? {
           hasNotification: true,
           appId: primary.appId,
           appName: primary.appName,
+          iconUrl: primary.iconUrl,
           title: primary.title,
           body: primary.body,
           notificationId: primary.notificationId,
           launchArgs: primary.launchArgs,
         }
-      : notificationState;
+      : effectiveNotificationState;
 
   return (
     <motion.div
@@ -1882,7 +1940,7 @@ const FloatShell: React.FC = () => {
             key="orb"
             media={activeMedia}
             onClick={handleOrbClick}
-            notification={notificationState}
+            notification={effectiveNotificationState}
             focus={focusState}
             isPreviewOpen={notificationPreviewOpen}
             onClosePreview={() => {
@@ -1914,6 +1972,7 @@ const FloatShell: React.FC = () => {
             notification={pillNotification}
             isNotificationActive={isNotificationActive}
             onDismissNotification={handleDismissNotification}
+            showPresence={settings.notificationPresence}
             showContent={settings.notificationContent}
             idleClock={settings.idleClock}
             calendarAlert={primary?.kind === "calendarAlert" ? primary : null}

@@ -550,7 +550,15 @@ const CalendarPage: React.FC = () => {
           <Switch label="Show weather" on={s.weatherEnabled} onChange={(weatherEnabled) => update({ weatherEnabled })} />
         </Row>
         <Row id="city" label="City" disabled={!s.weatherEnabled}>
-          <Field label="City" width={200} value={s.weatherCity} placeholder="e.g. Bengaluru" onCommit={(weatherCity) => update({ weatherCity })} />
+          <Field
+            label="City"
+            width={200}
+            value={s.weatherCity}
+            placeholder="e.g. Bengaluru"
+            onCommit={(weatherCity) =>
+              update({ weatherCity, weatherLat: null, weatherLon: null, weatherRegion: "", weatherCountry: "" })
+            }
+          />
         </Row>
         <Row id="units" label="Units" disabled={!s.weatherEnabled}>
           <Segmented value={s.weatherFahrenheit ? "f" : "c"} options={[["c", "°C"], ["f", "°F"]] as const} onChange={(v) => update({ weatherFahrenheit: v === "f" })} />

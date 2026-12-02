@@ -27,6 +27,7 @@ interface FloatPillProps {
   notification?: OrbNotificationState | null;
   isNotificationActive?: boolean;
   onDismissNotification?: () => void;
+  showPresence?: boolean;
   showContent?: boolean;
   idleClock?: IdleClock;
   volume?: VolumeActivity | null;
@@ -53,6 +54,7 @@ export const FloatPill: React.FC<FloatPillProps> = ({
   notification,
   isNotificationActive = false,
   onDismissNotification,
+  showPresence = true,
   showContent = true,
   idleClock = "off",
   volume = null,
@@ -69,6 +71,7 @@ export const FloatPill: React.FC<FloatPillProps> = ({
   dropCount = null,
   onVolumeChange = () => {},
 }) => {
+  const hasPresence = showPresence && !!notification?.hasNotification;
   // What the notch is showing; a change crossfades with a blur, Apple-style.
   const contentKey = dropCount
     ? "drop"
@@ -86,7 +89,7 @@ export const FloatPill: React.FC<FloatPillProps> = ({
     ? "timer"
     : calendarAlert
     ? `calendar-alert-${calendarAlert.alertType}`
-    : isNotificationActive && notification?.hasNotification
+    : isNotificationActive && hasPresence
     ? "notification"
     : media?.hasMedia
     ? "media"
@@ -170,7 +173,7 @@ export const FloatPill: React.FC<FloatPillProps> = ({
               </button>
             )}
           </div>
-        ) : isNotificationActive && notification?.hasNotification ? (
+        ) : isNotificationActive && hasPresence ? (
           <div
             className="float-pill-notification-banner"
             onClick={(e) => {
@@ -229,7 +232,7 @@ export const FloatPill: React.FC<FloatPillProps> = ({
         ) : media?.hasMedia ? (
           <MediaWidgetPill media={media} sessionCount={sessionCount} isPreview={isPreview} />
         ) : (
-          <IdleNotch isPreview={isPreview} hasUnread={!!notification?.hasNotification} clock={idleClock} />
+          <IdleNotch isPreview={isPreview} hasUnread={hasPresence} clock={idleClock} />
         )}
           </motion.div>
         </AnimatePresence>

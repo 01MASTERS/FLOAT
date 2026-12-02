@@ -1,0 +1,509 @@
+.wx-view {
+  gap: 8px;
+}
+
+.wx-pin-accent {
+  color: var(--tint);
+  flex-shrink: 0;
+}
+
+/* ---- Header ---- */
+.wx-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  min-height: 26px;
+  flex-shrink: 0;
+}
+
+.wx-location-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 3px 8px 3px 6px;
+  margin-left: -6px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
+  color: var(--text-1);
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.wx-location-trigger:hover {
+  background: var(--fill-1);
+}
+
+.wx-loc-primary {
+  font-size: var(--t-body);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.wx-loc-secondary {
+  font-size: var(--t-footnote);
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wx-loc-time {
+  font-size: var(--t-caption);
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.wx-loc-edit {
+  color: var(--text-3);
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.wx-location-trigger:hover .wx-loc-edit {
+  opacity: 1;
+}
+
+.wx-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.wx-unit-seg button {
+  padding: 2px 8px;
+  font-size: var(--t-caption);
+}
+
+.wx-refresh-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: var(--fill-1);
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.wx-refresh-btn:hover:not(:disabled) {
+  background: var(--fill-2);
+  color: var(--text-1);
+}
+
+.wx-refresh-btn.spinning svg {
+  animation: wx-spin 0.9s linear infinite;
+}
+
+@keyframes wx-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---- Dashboard Grid ---- */
+.wx-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1.06fr 0.94fr;
+  gap: 8px;
+}
+
+.wx-card {
+  border-radius: var(--r-tile);
+  background: var(--fill-1);
+  corner-shape: superellipse(1.35);
+}
+
+.wx-current-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 10px 12px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.wx-hero-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.wx-icon.wx-hero-icon {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+}
+
+.wx-hero-temp {
+  font-size: 30px;
+  font-weight: 300;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-1);
+}
+
+.wx-hero-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.wx-hero-cond {
+  font-size: var(--t-body);
+  font-weight: 600;
+  color: var(--text-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wx-hero-range {
+  font-size: var(--t-caption);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ---- Insight Pill ---- */
+.wx-insight {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 11px;
+  line-height: 1.32;
+  color: var(--text-1);
+}
+
+.wx-insight svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.wx-insight.rain {
+  background: rgba(100, 181, 255, 0.12);
+}
+.wx-insight.rain svg {
+  color: #64b5ff;
+}
+
+.wx-insight.uv {
+  background: rgba(255, 214, 10, 0.12);
+}
+.wx-insight.uv svg {
+  color: #ffd60a;
+}
+
+.wx-insight.aqi {
+  background: rgba(255, 159, 10, 0.14);
+}
+.wx-insight.aqi svg {
+  color: #ff9f0a;
+}
+
+.wx-insight.wind svg {
+  color: #93c5fd;
+}
+
+.wx-insight.temp svg {
+  color: #ffb340;
+}
+
+.wx-insight.calm svg {
+  color: #30d158;
+}
+
+.wx-insight span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ---- Key Metrics Strip ---- */
+.wx-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  padding-top: 2px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.wx-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.wx-metric-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 9.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.wx-metric-val {
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- Right Column: Hourly + 4-Day ---- */
+.wx-right-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.wx-hourly-card {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 2px;
+  padding: 7px 8px 6px;
+  align-items: center;
+}
+
+.wx-hour-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.wx-hour-time {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.wx-icon.wx-hour-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.wx-hour-temp {
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-1);
+}
+
+.wx-hour-rain {
+  font-size: 9px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: transparent;
+}
+
+.wx-hour-rain.on {
+  color: #64b5ff;
+}
+
+.wx-daily-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 7px 10px;
+}
+
+.wx-day-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 1.1;
+}
+
+.wx-day-name {
+  width: 34px;
+  font-weight: 500;
+  color: var(--text-1);
+  flex-shrink: 0;
+}
+
+.wx-icon.wx-day-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.wx-day-rain {
+  width: 22px;
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  color: #64b5ff;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.wx-day-low,
+.wx-day-high {
+  width: 24px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.wx-day-low {
+  text-align: right;
+  color: var(--text-2);
+}
+
+.wx-day-high {
+  text-align: right;
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.wx-day-bar-track {
+  position: relative;
+  flex: 1;
+  min-width: 28px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.wx-day-bar-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #64b5ff, #ffd60a, #ff9f0a);
+}
+
+/* ---- Location Search Mode ---- */
+.wx-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--r-control);
+  background: var(--fill-1);
+  flex-shrink: 0;
+}
+
+.wx-search-icon {
+  color: var(--text-3);
+  flex-shrink: 0;
+}
+
+.wx-search-bar input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: none;
+  font: inherit;
+  font-size: var(--t-body);
+  color: var(--text-1);
+  user-select: text;
+}
+
+.wx-search-bar input::placeholder {
+  color: var(--text-3);
+}
+
+.wx-search-status {
+  font-size: var(--t-caption);
+  color: var(--text-3);
+  flex-shrink: 0;
+}
+
+.wx-location-list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+}
+
+.wx-location-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: var(--r-control);
+  background: var(--fill-1);
+  font: inherit;
+  text-align: left;
+  color: var(--text-1);
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.wx-location-row:hover {
+  background: var(--fill-2);
+}
+
+.wx-row-pin {
+  color: var(--tint);
+  flex-shrink: 0;
+}
+
+.wx-location-name {
+  font-size: var(--t-body);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.wx-location-sub {
+  font-size: var(--t-footnote);
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wx-search-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 0 24px;
+  font-size: var(--t-footnote);
+  color: var(--text-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wx-refresh-btn.spinning svg {
+    animation: none !important;
+  }
+}

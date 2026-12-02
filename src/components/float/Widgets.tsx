@@ -20,10 +20,10 @@ function useSettings(): FloatSettings {
 
 /* ---- Weather ------------------------------------------------------------------ */
 
-type Sky = "clear" | "partly" | "cloud" | "fog" | "rain" | "snow" | "storm";
+export type Sky = "clear" | "partly" | "cloud" | "fog" | "rain" | "snow" | "storm";
 
 /** WMO weather interpretation codes -> a small icon family. */
-function skyFor(code: number): Sky {
+export function skyFor(code: number): Sky {
   if (code === 0) return "clear";
   if (code <= 2) return "partly";
   if (code === 3) return "cloud";
@@ -33,7 +33,7 @@ function skyFor(code: number): Sky {
   return "rain";
 }
 
-const SKY_LABEL: Record<Sky, string> = {
+export const SKY_LABEL: Record<Sky, string> = {
   clear: "Clear",
   partly: "Partly cloudy",
   cloud: "Cloudy",
@@ -45,8 +45,8 @@ const SKY_LABEL: Record<Sky, string> = {
 
 const cloudPath = "M7 18h10a4 4 0 0 0 .6-7.96A6 6 0 0 0 6.1 11.1 3.5 3.5 0 0 0 7 18z";
 
-const SkyIcon: React.FC<{ sky: Sky; day: boolean }> = ({ sky, day }) => (
-  <svg className={`wx-icon ${sky} ${day ? "day" : "night"}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+export const SkyIcon: React.FC<{ sky: Sky; day: boolean; className?: string }> = ({ sky, day, className }) => (
+  <svg className={`wx-icon ${sky} ${day ? "day" : "night"} ${className ?? ""}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
     {(sky === "clear" || sky === "partly") &&
       (day ? (
         <g className="wx-sun" transform={sky === "partly" ? "translate(4 -3) scale(0.7)" : undefined}>
@@ -70,8 +70,8 @@ const SkyIcon: React.FC<{ sky: Sky; day: boolean }> = ({ sky, day }) => (
 );
 
 /** Temperature and sky for the configured city (opt-in). Renders nothing when off. */
-export const WeatherChip: React.FC = () => {
-  const { weatherEnabled, weatherCity, weatherFahrenheit } = useSettings();
+export const WeatherChip: React.FC<{ onClick?: () => void }> = ({ onClick }) => {
+  const { weatherEnabled, weatherCity, weatherLat, weatherLon, weatherRegion, weatherCountry, weatherFahrenheit } = useSettings();
   const [weather, setWeather] = useState<Weather | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -82,7 +82,12 @@ export const WeatherChip: React.FC = () => {
     let cancelled = false;
     const queryCity = weatherCity.trim() || "auto";
     const load = () =>
-      getWeather(queryCity, weatherFahrenheit)
+      getWeather(queryCity, weatherFahrenheit, {
+        lat: weatherLat,
+        lon: weatherLon,
+        region: weatherRegion,
+        country: weatherCountry,
+      })
         .then((w) => !cancelled && (setWeather(w), setError(null)))
         .catch((e) => !cancelled && setError(String(e)));
     load();
@@ -91,24 +96,42 @@ export const WeatherChip: React.FC = () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [weatherEnabled, weatherCity, weatherFahrenheit]);
+  }, [weatherEnabled, weatherCity, weatherLat, weatherLon, weatherRegion, weatherCountry, weatherFahrenheit]);
 
   if (!weatherEnabled) return null;
   if (!weather) {
     return (
-      <div className="wx-chip muted" title={error ?? undefined}>
+      <button
+        type="button"
+        className="wx-chip wx-chip-btn muted"
+        title={error ?? "Open Weather"}
+        onClick={(e) => {
+          e.stopPropagation();
+          onClick?.();
+        }}
+        data-no-drag="true"
+      >
         {error ? "Weather unavailable" : "Detecting weather…"}
-      </div>
+      </button>
     );
   }
   const sky = skyFor(weather.code);
   const range =
     weather.high != null && weather.low != null ? ` · H ${Math.round(weather.high)}° L ${Math.round(weather.low)}°` : "";
   return (
-    <div className="wx-chip" title={`${weather.city}: ${SKY_LABEL[sky]}${range}`}>
+    <button
+      type="button"
+      className="wx-chip wx-chip-btn"
+      title={`${weather.city}: ${SKY_LABEL[sky]}${range}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick?.();
+      }}
+      data-no-drag="true"
+    >
       <SkyIcon sky={sky} day={weather.isDay} />
       <span className="wx-temp">{Math.round(weather.temperature)}°</span>
-    </div>
+    </button>
   );
 };
 

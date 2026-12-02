@@ -1,4 +1,4 @@
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -7,6 +7,10 @@ use windows::UI::Notifications::{UserNotificationChangedKind, UserNotificationCh
 use windows::UI::Notifications::Management::{
     UserNotificationListener, UserNotificationListenerAccessStatus,
 };
+
+pub struct NotificationState {
+    pub active_ids: Arc<Mutex<HashSet<u32>>>,
+}
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct NotificationItem {
@@ -573,11 +577,30 @@ fn disambiguate_app_sender(
 ) -> (Option<String>, String) {
     let raw_id_lower = raw_app_id.unwrap_or("").to_lowercase();
     let raw_name_lower = raw_app_name.to_lowercase();
+    let title_lower = title.to_lowercase();
     let is_generic_host = raw_id_lower.contains("visualstudiocode")
         || raw_id_lower.starts_with("electron.app.")
         || raw_name_lower == "visual studio code"
+        || raw_name_lower == "code"
         || raw_name_lower == "electron"
         || raw_name_lower == "app";
+
+    // Antigravity is Electron/VS Code-based and its Windows toast AUMID can
+    // resolve to Visual Studio Code; remap to Antigravity's own Start App ID.
+    if raw_id_lower.contains("antigravity")
+        || raw_name_lower.contains("antigravity")
+        || title_lower.contains("antigravity")
+    {
+        let clean_name = if raw_name_lower.contains("visual studio code")
+            || raw_name_lower == "code"
+            || raw_name_lower == "app"
+        {
+            "Antigravity".to_string()
+        } else {
+            raw_app_name.to_string()
+        };
+        return (Some("Google.AntigravityIDE".to_string()), clean_name);
+    }
 
     // 1. Check protocol in launch_args
     if let Some(args) = launch_args {
@@ -740,7 +763,71 @@ fn removed_payload(id: u32, remaining: usize) -> NotificationPresencePayload {
     }
 }
 
+fn cleared_payload() -> NotificationPresencePayload {
+    NotificationPresencePayload {
+        has_notification: false,
+        is_new: false,
+        item: None,
+        removed_id: None,
+        initial_items: Some(Vec::new()),
+        app_name: None,
+        icon_url: None,
+        title: None,
+        body: None,
+    }
+}
+
 const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(1500);
+const RECONCILE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(2500);
+
+async fn sync_with_listener(
+    app: &AppHandle,
+    listener: &UserNotificationListener,
+    active_ids: &Arc<Mutex<HashSet<u32>>>,
+) {
+    use windows::UI::Notifications::NotificationKinds;
+
+    let notifs = match listener.GetNotificationsAsync(NotificationKinds::Toast) {
+        Ok(op) => match op.await {
+            Ok(n) => n,
+            Err(_) => return,
+        },
+        Err(_) => return,
+    };
+
+    let (added, removed, remaining) = {
+        let Ok(mut ids) = active_ids.lock() else { return };
+        let mut current = HashSet::new();
+        let mut added = Vec::new();
+        for n in &notifs {
+            let Ok(id) = n.Id() else { continue };
+            current.insert(id);
+            if !ids.contains(&id) {
+                if let Some(item) = extract_item(&n) {
+                    added.push(item);
+                } else {
+                    current.remove(&id);
+                }
+            }
+        }
+        let removed: Vec<u32> = ids.difference(&current).copied().collect();
+        *ids = current;
+        (added, removed, ids.len())
+    };
+    drop(notifs);
+
+    for id in removed {
+        dlog!("[NOTIFICATIONS] (sync) REMOVED id: {}", id);
+        let _ = app.emit("notification-presence", removed_payload(id, remaining));
+    }
+    // Oldest first, so the newest ends up as the visible preview.
+    let mut added = added;
+    added.sort_by_key(|i| i.timestamp);
+    for item in added {
+        dlog!("[NOTIFICATIONS] (sync) ADDED {}", item.id);
+        let _ = app.emit("notification-presence", added_payload(Some(item)));
+    }
+}
 
 /// Fallback for when NotificationChanged cannot be registered (it requires
 /// package identity, so unpackaged and dev builds always land here): diff
@@ -750,55 +837,38 @@ async fn poll_notifications(
     listener: UserNotificationListener,
     active_ids: Arc<Mutex<HashSet<u32>>>,
 ) {
-    use windows::UI::Notifications::NotificationKinds;
     loop {
         tokio::time::sleep(POLL_INTERVAL).await;
+        sync_with_listener(&app, &listener, &active_ids).await;
+    }
+}
 
-        let notifs = match listener.GetNotificationsAsync(NotificationKinds::Toast) {
-            Ok(op) => match op.await {
-                Ok(n) => n,
-                Err(_) => continue,
-            },
-            Err(_) => continue,
-        };
-
-        let (added, removed, remaining) = {
-            let Ok(mut ids) = active_ids.lock() else { continue };
-            let mut current = HashSet::new();
-            let mut added = Vec::new();
-            for n in &notifs {
-                let Ok(id) = n.Id() else { continue };
-                current.insert(id);
-                if !ids.contains(&id) {
-                    added.push(extract_item(&n));
-                }
-            }
-            let removed: Vec<u32> = ids.difference(&current).copied().collect();
-            *ids = current;
-            (added, removed, ids.len())
-        };
-        drop(notifs);
-
-        for id in removed {
-            dlog!("[NOTIFICATIONS] (poll) REMOVED id: {}", id);
-            let _ = app.emit("notification-presence", removed_payload(id, remaining));
+/// Even when NotificationChanged is registered, Windows can drop Removed events
+/// on Action Center "Clear all" or sleep/wake. Only query Windows while we
+/// believe at least one notification is active, so idle overhead is zero.
+async fn reconcile_notifications(
+    app: AppHandle,
+    listener: UserNotificationListener,
+    active_ids: Arc<Mutex<HashSet<u32>>>,
+) {
+    loop {
+        tokio::time::sleep(RECONCILE_INTERVAL).await;
+        let has_any = active_ids.lock().map(|ids| !ids.is_empty()).unwrap_or(false);
+        if !has_any {
+            continue;
         }
-        // Oldest first, so the newest ends up as the visible preview.
-        let mut added = added;
-        added.sort_by_key(|i| i.as_ref().map(|i| i.timestamp).unwrap_or(0));
-        for item in added {
-            dlog!("[NOTIFICATIONS] (poll) ADDED {:?}", item.as_ref().map(|i| i.id));
-            let _ = app.emit("notification-presence", added_payload(item));
-        }
+        sync_with_listener(&app, &listener, &active_ids).await;
     }
 }
 
 pub fn init(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let active_ids = Arc::new(Mutex::new(HashSet::<u32>::new()));
+    app.manage(NotificationState { active_ids: active_ids.clone() });
     let app_handle = app.handle().clone();
 
     // Spawn listener initialization in a background tokio task
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = setup_notification_listener(app_handle).await {
+        if let Err(e) = setup_notification_listener(app_handle, active_ids).await {
             crate::elog!("[NOTIFICATIONS] Initialization error: {:?}", e);
         }
     });
@@ -806,7 +876,10 @@ pub fn init(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-async fn setup_notification_listener(app: AppHandle) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+async fn setup_notification_listener(
+    app: AppHandle,
+    active_ids: Arc<Mutex<HashSet<u32>>>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     dlog!("[NOTIFICATIONS] Initializing Windows UserNotificationListener...");
 
     let listener = match UserNotificationListener::Current() {
@@ -847,18 +920,14 @@ async fn setup_notification_listener(app: AppHandle) -> Result<(), Box<dyn std::
         return Ok(());
     }
 
-    let active_ids = Arc::new(Mutex::new(HashSet::<u32>::new()));
-
     // Seed initial active notifications on startup
     if let Ok(op) = listener.GetNotificationsAsync(windows::UI::Notifications::NotificationKinds::Toast) {
         if let Ok(notifs) = op.await {
             let mut initial_items = Vec::new();
             if let Ok(mut ids) = active_ids.lock() {
                 for n in &notifs {
-                    if let Ok(id) = n.Id() {
-                        ids.insert(id);
-                    }
                     if let Some(item) = extract_item(&n) {
+                        ids.insert(item.id);
                         initial_items.push(item);
                     }
                 }
@@ -895,18 +964,17 @@ async fn setup_notification_listener(app: AppHandle) -> Result<(), Box<dyn std::
                     let id = event_args.UserNotificationId().unwrap_or(0);
                     match change_kind {
                         UserNotificationChangedKind::Added => {
-                            dlog!("[NOTIFICATIONS] Windows notification ADDED (id: {})", id);
-                            if let Ok(mut ids) = active_ids_clone.lock() {
-                                ids.insert(id);
+                            let item = listener_clone
+                                .GetNotification(id)
+                                .ok()
+                                .and_then(|n| extract_item(&n));
+                            if let Some(item) = item {
+                                dlog!("[NOTIFICATIONS] Windows notification ADDED (id: {})", id);
+                                if let Ok(mut ids) = active_ids_clone.lock() {
+                                    ids.insert(id);
+                                }
+                                let _ = app_clone.emit("notification-presence", added_payload(Some(item)));
                             }
-
-                            let item = if let Ok(notification) = listener_clone.GetNotification(id) {
-                                extract_item(&notification)
-                            } else {
-                                None
-                            };
-
-                            let _ = app_clone.emit("notification-presence", added_payload(item));
                         }
                         UserNotificationChangedKind::Removed => {
                             dlog!("[NOTIFICATIONS] Windows notification REMOVED (id: {})", id);
@@ -933,6 +1001,7 @@ async fn setup_notification_listener(app: AppHandle) -> Result<(), Box<dyn std::
     match listener.NotificationChanged(&handler) {
         Ok(token) => {
             dlog!("[NOTIFICATIONS] NotificationChanged event listener successfully registered (token: {:?})", token);
+            tauri::async_runtime::spawn(reconcile_notifications(app, listener, active_ids));
         }
         Err(e) => {
             dlog!(
@@ -947,11 +1016,20 @@ async fn setup_notification_listener(app: AppHandle) -> Result<(), Box<dyn std::
 }
 
 #[tauri::command]
-pub fn remove_notification(id: u32) -> Result<(), String> {
+pub fn remove_notification(
+    id: u32,
+    state: tauri::State<'_, NotificationState>,
+    app: AppHandle,
+) -> Result<(), String> {
     dlog!("[NOTIFICATIONS] remove_notification called for id: {}", id);
     if let Ok(listener) = UserNotificationListener::Current() {
         if let Err(e) = listener.RemoveNotification(id) {
             eprintln!("[NOTIFICATIONS] RemoveNotification({}) error: {:?}", id, e);
+        }
+    }
+    if let Ok(mut ids) = state.active_ids.lock() {
+        if ids.remove(&id) {
+            let _ = app.emit("notification-presence", removed_payload(id, ids.len()));
         }
     }
     Ok(())
@@ -1078,7 +1156,10 @@ pub fn open_notification_app(
 }
 
 #[tauri::command]
-pub async fn clear_all_notifications() -> Result<(), String> {
+pub async fn clear_all_notifications(
+    state: tauri::State<'_, NotificationState>,
+    app: AppHandle,
+) -> Result<(), String> {
     dlog!("[NOTIFICATIONS] clear_all_notifications called");
     if let Ok(listener) = UserNotificationListener::Current() {
         let _ = listener.ClearNotifications();
@@ -1109,19 +1190,38 @@ pub async fn clear_all_notifications() -> Result<(), String> {
             }
         }
     }
+    if let Ok(mut ids) = state.active_ids.lock() {
+        ids.clear();
+    }
+    let _ = app.emit("notification-presence", cleared_payload());
     Ok(())
 }
 
 #[tauri::command]
-pub async fn get_active_notifications() -> Result<Vec<NotificationItem>, String> {
+pub async fn get_active_notifications(
+    state: tauri::State<'_, NotificationState>,
+    app: AppHandle,
+) -> Result<Vec<NotificationItem>, String> {
     if let Ok(listener) = UserNotificationListener::Current() {
         if let Ok(op) = listener.GetNotificationsAsync(windows::UI::Notifications::NotificationKinds::Toast) {
             if let Ok(notifs) = op.await {
                 let mut items = Vec::new();
+                let mut current = HashSet::new();
                 for n in notifs {
                     if let Some(item) = extract_item(&n) {
+                        current.insert(item.id);
                         items.push(item);
                     }
+                }
+                let became_empty = if let Ok(mut ids) = state.active_ids.lock() {
+                    let was_non_empty = !ids.is_empty();
+                    *ids = current;
+                    was_non_empty && ids.is_empty()
+                } else {
+                    false
+                };
+                if became_empty {
+                    let _ = app.emit("notification-presence", cleared_payload());
                 }
                 return Ok(items);
             }

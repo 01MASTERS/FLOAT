@@ -6,6 +6,21 @@
   flex-shrink: 0;
 }
 
+.wx-chip-btn {
+  padding: 2px 6px;
+  margin: -2px -6px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.wx-chip-btn:hover {
+  background: var(--fill-1);
+}
+
 .wx-chip.muted {
   font-size: 10.5px;
   color: var(--float-text-secondary);

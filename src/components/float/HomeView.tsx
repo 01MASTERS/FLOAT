@@ -15,6 +15,7 @@ interface HomeViewProps {
   onSelectSession?: (sessionId: string) => void;
   onOpenTasks: () => void;
   onOpenCalendar?: () => void;
+  onOpenWeather?: () => void;
 }
 
 function useNow(everyMs: number): Date {
@@ -38,6 +39,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onSelectSession,
   onOpenTasks,
   onOpenCalendar,
+  onOpenWeather,
 }) => {
   const now = useNow(10_000);
   const playing = !!media?.hasMedia;
@@ -70,6 +72,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         showTime={playing}
         onOpenTasks={onOpenTasks}
         onOpenCalendar={onOpenCalendar}
+        onOpenWeather={onOpenWeather}
       />
     </div>
   );
@@ -80,6 +83,7 @@ interface HomeLineProps {
   showTime: boolean;
   onOpenTasks: () => void;
   onOpenCalendar?: () => void;
+  onOpenWeather?: () => void;
 }
 
 /** time · weather · the next event or task. */
@@ -88,6 +92,7 @@ const HomeLine: React.FC<HomeLineProps> = ({
   showTime,
   onOpenTasks,
   onOpenCalendar,
+  onOpenWeather,
 }) => {
   const matched = useHomeCalendarEvent(now.getTime());
   const nextTask = useTasks().find((t) => !t.done);
@@ -95,7 +100,7 @@ const HomeLine: React.FC<HomeLineProps> = ({
   return (
     <div className="home-line">
       {showTime && <span className="home-line-time">{timeOf(now)}</span>}
-      <WeatherChip />
+      <WeatherChip onClick={onOpenWeather} />
       {matched ? (
         <button
           type="button"

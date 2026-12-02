@@ -43,6 +43,10 @@ export interface FloatSettings {
   openOnHover: boolean;          // hovering the notch opens the panel, default true
   weatherEnabled: boolean;       // show weather from Open-Meteo (network, opt-in), default false
   weatherCity: string;           // city name looked up for weather
+  weatherRegion: string;         // optional state / region from location picker
+  weatherCountry: string;        // optional country from location picker
+  weatherLat: number | null;     // optional latitude from location picker
+  weatherLon: number | null;     // optional longitude from location picker
   weatherFahrenheit: boolean;    // default false (Celsius)
   calendarUrl: string;           // private ICS link for the calendar widget ("" = off)
   islandShape: IslandShape;      // "pill" | "notch", default "pill"
@@ -82,6 +86,10 @@ export const DEFAULT_FLOAT_SETTINGS: FloatSettings = {
   openOnHover: true,
   weatherEnabled: false,
   weatherCity: "",
+  weatherRegion: "",
+  weatherCountry: "",
+  weatherLat: null,
+  weatherLon: null,
   weatherFahrenheit: false,
   calendarUrl: "",
   islandShape: "pill",
@@ -266,6 +274,10 @@ export function loadSettings(): FloatSettings {
       shortcuts: parsed.shortcuts && typeof parsed.shortcuts === "object" ? parsed.shortcuts : {},
       weatherEnabled: bool(parsed.weatherEnabled, DEFAULT_FLOAT_SETTINGS.weatherEnabled),
       weatherCity: text(parsed.weatherCity, 80),
+      weatherRegion: text(parsed.weatherRegion, 80),
+      weatherCountry: text(parsed.weatherCountry, 80),
+      weatherLat: typeof parsed.weatherLat === "number" && Number.isFinite(parsed.weatherLat) ? parsed.weatherLat : null,
+      weatherLon: typeof parsed.weatherLon === "number" && Number.isFinite(parsed.weatherLon) ? parsed.weatherLon : null,
       weatherFahrenheit: bool(parsed.weatherFahrenheit, DEFAULT_FLOAT_SETTINGS.weatherFahrenheit),
       calendarUrl: legacyCalendarUrl,
       calendarFeeds,

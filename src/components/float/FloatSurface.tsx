@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Bell, Calendar, CircleCheck, House, Inbox, Search, SlidersHorizontal, Timer } from "lucide-react";
+import { Bell, Calendar, CircleCheck, CloudSun, House, Inbox, Search, SlidersHorizontal, Timer } from "lucide-react";
 import { MediaSession, MultiSessionState } from "../../platform/media";
 import { getPasteHotkey, getSearchHotkey, NotificationItem, openSettingsWindow } from "../../platform";
 import { HomeView } from "./HomeView";
@@ -8,6 +8,7 @@ import { CalendarView } from "./CalendarView";
 import { TrayView } from "./TrayView";
 import { TasksView } from "./TasksView";
 import { TimerView } from "./TimerView";
+import { WeatherView } from "./WeatherView";
 import { FloatNotificationsView } from "./FloatNotificationsView";
 import { ControlsView } from "./ControlCenter";
 import { SearchView } from "./SearchView";
@@ -37,7 +38,7 @@ export interface SurfaceRequest {
   query?: string;
 }
 
-export type SurfaceTab = "paste" | "search" | "home" | "calendar" | "tray" | "tasks" | "timer" | "notifications" | "controls";
+export type SurfaceTab = "paste" | "search" | "home" | "calendar" | "tray" | "tasks" | "timer" | "weather" | "notifications" | "controls";
 
 type BarTab = Exclude<SurfaceTab, "paste">;
 
@@ -48,13 +49,14 @@ const TABS: Record<BarTab, { label: string; Icon: React.ComponentType<{ size?: n
   tray: { label: "Tray", Icon: Inbox },
   tasks: { label: "Tasks & Notes", Icon: CircleCheck },
   timer: { label: "Focus & Timer", Icon: Timer },
+  weather: { label: "Weather", Icon: CloudSun },
   notifications: { label: "Notifications", Icon: Bell },
   controls: { label: "Controls", Icon: SlidersHorizontal },
 };
 
-// Things you do on the left; system things on the right.
+// Things you do on the left; utilities & system things on the right.
 const LEFT_TABS: BarTab[] = ["home", "calendar", "tray", "tasks", "timer"];
-const RIGHT_TABS: BarTab[] = ["search", "notifications", "controls"];
+const RIGHT_TABS: BarTab[] = ["weather", "search", "notifications", "controls"];
 
 const tabTransition = { duration: 0.18, ease: [0.16, 1, 0.3, 1] as const };
 
@@ -165,6 +167,7 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
             onSelectSession={onSelectSession}
             onOpenTasks={() => setActiveTab("tasks")}
             onOpenCalendar={() => setActiveTab("calendar")}
+            onOpenWeather={() => setActiveTab("weather")}
           />
         );
       case "calendar":
@@ -183,6 +186,8 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
         return <TasksView mode={tasksOpen?.mode} noteId={tasksOpen?.noteId ?? null} />;
       case "timer":
         return <TimerView />;
+      case "weather":
+        return <WeatherView />;
       case "notifications":
         return (
           <FloatNotificationsView

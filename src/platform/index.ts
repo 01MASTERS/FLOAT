@@ -647,7 +647,7 @@ export type SettingsPage =
   | "quiethours"
   | "batterysaver"
   | "notifications"
-  // Windows' connect flyout (Win+K), for connecting a paired device.
+  // Windows Bluetooth Quick Settings flyout (for connecting a paired device).
   | "connect-devices";
 
 export async function openSettingsPage(page: SettingsPage): Promise<void> {
@@ -676,19 +676,88 @@ export async function getSystemStats(): Promise<SystemStats | null> {
   }
 }
 
+export interface WeatherLocation {
+  name: string;
+  region: string | null;
+  country: string | null;
+  countryCode: string | null;
+  latitude: number;
+  longitude: number;
+}
+
+export interface HourlyWeather {
+  time: string;
+  temperature: number;
+  code: number;
+  isDay: boolean;
+  precipProb: number | null;
+  uvIndex: number | null;
+}
+
+export interface DailyWeather {
+  date: string;
+  code: number;
+  high: number;
+  low: number;
+  precipProbMax: number | null;
+  uvIndexMax: number | null;
+}
+
 export interface Weather {
   city: string;
+  region: string | null;
+  country: string | null;
+  latitude: number;
+  longitude: number;
+  timezone: string | null;
+  utcOffsetSeconds: number;
   temperature: number;
+  feelsLike: number | null;
   high: number | null;
   low: number | null;
   /** WMO weather code. */
   code: number;
   isDay: boolean;
+  humidity: number | null;
+  windSpeed: number | null;
+  windGusts: number | null;
+  windDirection: number | null;
+  cloudCover: number | null;
+  uvIndex: number | null;
+  precipProb: number | null;
+  sunrise: string | null;
+  sunset: string | null;
+  aqi: number | null;
+  pm25: number | null;
+  hourly: HourlyWeather[];
+  daily: DailyWeather[];
+  fetchedAt: number;
 }
 
-/** Current weather from Open-Meteo (network). Only call when the user opted in. */
-export async function getWeather(city: string, fahrenheit: boolean): Promise<Weather> {
-  return await invoke<Weather>("get_weather", { city, fahrenheit });
+export interface WeatherOptions {
+  lat?: number | null;
+  lon?: number | null;
+  region?: string;
+  country?: string;
+  forceRefresh?: boolean;
+}
+
+/** Search Open-Meteo for matching cities. */
+export async function searchWeatherLocations(query: string): Promise<WeatherLocation[]> {
+  return await invoke<WeatherLocation[]>("search_weather_locations", { query });
+}
+
+/** Current weather & outlook from Open-Meteo (network). Only call when the user opted in. */
+export async function getWeather(city: string, fahrenheit: boolean, opts?: WeatherOptions): Promise<Weather> {
+  return await invoke<Weather>("get_weather", {
+    city,
+    fahrenheit,
+    lat: opts?.lat ?? null,
+    lon: opts?.lon ?? null,
+    region: opts?.region || null,
+    country: opts?.country || null,
+    forceRefresh: opts?.forceRefresh ?? false,
+  });
 }
 
 export interface CalendarEvent {

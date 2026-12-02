@@ -281,6 +281,71 @@
   opacity: 1;
 }
 
+.media-progress-container.disabled {
+  cursor: default;
+}
+
+.media-progress-container.live {
+  cursor: default;
+}
+
+.media-progress-container.live-seekable {
+  cursor: pointer;
+}
+
+.media-progress-bar.live {
+  background: rgba(255, 69, 58, 0.18);
+}
+
+.media-progress-container.live .media-progress-bar.live {
+  overflow: hidden;
+}
+
+.media-progress-container.live:hover .media-progress-bar.live {
+  height: 4px;
+  background: rgba(255, 69, 58, 0.18);
+}
+
+.media-progress-fill.live {
+  background: linear-gradient(90deg, rgba(255, 69, 58, 0.72), #ff453a);
+}
+
+.media-progress-live-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: 3px;
+  background: linear-gradient(90deg, rgba(255, 69, 58, 0.5), #ff453a, rgba(255, 69, 58, 0.5));
+}
+
+.media-live-caption {
+  color: var(--text-2);
+}
+
+.media-surface-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 69, 58, 0.18);
+  color: #ff6961;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1.4;
+}
+
+.media-surface-live-badge.clickable {
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.media-surface-live-badge.clickable:hover {
+  background: rgba(255, 69, 58, 0.3);
+}
+
 .media-time-labels {
   display: flex;
   justify-content: space-between;

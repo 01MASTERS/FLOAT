@@ -17,6 +17,7 @@ export interface MediaSession {
   canGoNext: boolean;
   canGoPrev: boolean;
   canSeek?: boolean;
+  isLive?: boolean;
   lastUpdated?: number;
 }
 
@@ -33,5 +34,6 @@ export interface SessionPositionPayload {
   id: string;
   position?: number;
   duration?: number;
+  isLive?: boolean;
 }
 

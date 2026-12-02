@@ -1,49 +1,70 @@
-# Builds the setup program on GitHub's Windows machines when a version tag
-# (v3.0.0) is pushed, and attaches it to a draft release with that name.
-# The MSIX is signed with the developer certificate, which stays off GitHub,
-# so it's still built locally (scripts/package-msix.ps1) and added to the
-# draft before it's published.
+# Builds the Windows setup installer when code is pushed to `main` or
+# `feature/local-changes`, or when a version tag (`v*`) is pushed, and
+# publishes it directly to GitHub Releases.
+# Runs on `workflow_dispatch` as well (with an optional dry-run artifact mode).
 
 name: Release
 
 on:
   push:
+    branches: ["main", "feature/local-changes"]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to build, e.g. v3.0.0 (a test run can use a branch, e.g. main)"
-        required: true
+        description: "Tag or branch to build (defaults to current ref / package.json version)"
+        required: false
       dry_run:
         description: "Only build; keep the setup program as a workflow artifact"
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   setup-exe:
     runs-on: windows-latest
     timeout-minutes: 45
     env:
-      TAG: ${{ github.event.inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
 
-      - name: Tag matches the app version
-        if: github.event.inputs.dry_run != 'true'
+      - name: Resolve release tag and verify versions
         shell: bash
         run: |
           version=$(node -p "require('./package.json').version")
           conf=$(node -p "require('./src-tauri/tauri.conf.json').version")
-          if [ "v$version" != "$TAG" ] || [ "$conf" != "$version" ]; then
-            echo "::error::Tag $TAG, package.json $version and tauri.conf.json $conf must match"
+          if [ "$conf" != "$version" ]; then
+            echo "::error::package.json ($version) and src-tauri/tauri.conf.json ($conf) versions must match"
             exit 1
           fi
+
+          input_tag="${{ github.event.inputs.tag }}"
+          if [[ "$input_tag" == v* ]]; then
+            tag="$input_tag"
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
+            tag="${{ github.ref_name }}"
+          else
+            tag="v$version"
+          fi
+
+          if [ "${{ github.ref_type }}" = "tag" ] && [ "${{ github.event.inputs.dry_run }}" != "true" ]; then
+            if [ "v$version" != "$tag" ]; then
+              echo "::error::Tag $tag and package.json version $version must match"
+              exit 1
+            fi
+          fi
+
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v5
         with:
@@ -85,13 +106,24 @@ jobs:
           name: setup-exe
           path: src-tauri/target/release/bundle/nsis/FLOAT_*_x64-setup.exe
 
-      - name: Attach to a draft release
+      - name: Publish GitHub Release
         if: github.event.inputs.dry_run != 'true'
         shell: bash
         run: |
-          exe=$(ls src-tauri/target/release/bundle/nsis/FLOAT_*_x64-setup.exe)
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" "$exe" --clobber
+          shopt -s nullglob
+          files=(src-tauri/target/release/bundle/nsis/FLOAT_*_x64-setup.exe)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::error::No setup executable produced"
+            exit 1
+          fi
+          exe="${files[0]}"
+
+          if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$exe" --clobber
+            gh release edit "$RELEASE_TAG" --draft=false
           else
-            gh release create "$TAG" "$exe" --draft --title "FLOAT ${TAG#v}" --notes "Draft: add the MSIX and the release notes, then publish."
+            gh release create "$RELEASE_TAG" "$exe" \
+              --target "${{ github.sha }}" \
+              --title "FLOAT ${RELEASE_TAG#v}" \
+              --generate-notes
           fi

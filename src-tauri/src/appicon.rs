@@ -103,30 +103,34 @@ pub fn com_init_sta() {
     }
 }
 
-fn render_icon(app_id: &str) -> Option<String> {
-    com_init_sta();
-    let factory: Option<IShellItemImageFactory> = unsafe {
+fn render_shell_item_icon(app_id: &str) -> Option<String> {
+    let factory: IShellItemImageFactory = unsafe {
         SHCreateItemInKnownFolder(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT.0 as u32, &HSTRING::from(app_id))
             .ok()
-            .or_else(|| {
-                SHCreateItemFromParsingName(&HSTRING::from(app_id), None).ok()
-            })
+            .or_else(|| SHCreateItemFromParsingName(&HSTRING::from(app_id), None).ok())?
     };
-    let factory = factory.or_else(|| {
-        let clean = app_id.split('.').last().unwrap_or(app_id);
-        if let Some(shortcut_path) = crate::notifications::find_start_menu_shortcut(clean) {
-            if let Some(path_str) = shortcut_path.to_str() {
-                unsafe {
-                    SHCreateItemFromParsingName(&HSTRING::from(path_str), None).ok()
-                }
-            } else {
-                None
-            }
-        } else {
-            None
-        }
-    })?;
     Some(STANDARD.encode(render_shell_image(&factory, ICON_SIZE, true)?))
+}
+
+fn render_icon(app_id: &str) -> Option<String> {
+    com_init_sta();
+    if let Some(icon) = render_shell_item_icon(app_id) {
+        return Some(icon);
+    }
+    if app_id.eq_ignore_ascii_case("Google.AntigravityIDE") {
+        if let Some(icon) = render_shell_item_icon("electron.app.Antigravity") {
+            return Some(icon);
+        }
+    }
+    let clean = app_id.split('.').last().unwrap_or(app_id);
+    if let Some(shortcut_path) = crate::notifications::find_start_menu_shortcut(clean) {
+        if let Some(path_str) = shortcut_path.to_str() {
+            let factory: IShellItemImageFactory =
+                unsafe { SHCreateItemFromParsingName(&HSTRING::from(path_str), None).ok()? };
+            return Some(STANDARD.encode(render_shell_image(&factory, ICON_SIZE, true)?));
+        }
+    }
+    None
 }
 
 /// The app's icon as base64 PNG, or None if the shell doesn't know it.
