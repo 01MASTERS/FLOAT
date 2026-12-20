@@ -770,6 +770,8 @@ export interface CalendarEvent {
   location: string | null;
   /** Teams / Zoom / Meet / Webex link for a Join button. */
   joinUrl?: string | null;
+  /** Direct Google Calendar link for opening this event (or its day view). */
+  eventUrl?: string | null;
   feedColor?: string | null;
   feedLabel?: string | null;
 }

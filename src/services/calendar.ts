@@ -177,7 +177,7 @@ function getDayDiff(targetMs: number, nowMs: number): number {
   return Math.round((targetMidnight - nowMidnight) / 86_400_000);
 }
 
-function formatDayHeader(date: Date, diffDays: number): string {
+function formatDayHeader(date: Date, diffDays: number, nowYear: number): string {
   const weekday = date.toLocaleDateString(undefined, { weekday: "short" });
   const month = date.toLocaleDateString(undefined, { month: "short" });
   const day = date.getDate();
@@ -188,12 +188,23 @@ function formatDayHeader(date: Date, diffDays: number): string {
   if (diffDays === 1) {
     return `Tomorrow · ${weekday}, ${month} ${day}`;
   }
-  return `${date.toLocaleDateString(undefined, { weekday: "long" })}, ${month} ${day}`;
+  const yearSuffix = date.getFullYear() !== nowYear ? `, ${date.getFullYear()}` : "";
+  return `${date.toLocaleDateString(undefined, { weekday: "long" })}, ${month} ${day}${yearSuffix}`;
+}
+
+/** Direct Google Calendar link for an event, falling back to its day view. */
+export function getEventOpenUrl(event: CalendarEvent): string {
+  if (event.eventUrl) {
+    return event.eventUrl;
+  }
+  const d = new Date(event.start);
+  return `https://calendar.google.com/calendar/r/day/${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
 }
 
 /** Groups upcoming calendar events into chronological day buckets with pinned all-day events. */
 export function groupEventsByDate(events: CalendarEvent[], nowMs: number): CalendarDayGroup[] {
   const dayMap = new Map<number, { diffDays: number; date: Date; events: CalendarEvent[] }>();
+  const nowYear = new Date(nowMs).getFullYear();
 
   for (const event of events) {
     // Determine effective day: for ongoing events starting earlier, anchor to today
@@ -218,7 +229,7 @@ export function groupEventsByDate(events: CalendarEvent[], nowMs: number): Calen
 
   return sortedMidnights.map((midnight) => {
     const { diffDays, date, events: dayEvents } = dayMap.get(midnight)!;
-    const title = formatDayHeader(date, diffDays);
+    const title = formatDayHeader(date, diffDays, nowYear);
 
     const allDayEvents: CalendarEvent[] = [];
     const timedEvents: CalendarEvent[] = [];

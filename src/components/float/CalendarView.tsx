@@ -16,6 +16,7 @@ import {
   forceRefreshCalendar,
   formatEventTimeRange,
   formatRelativeStatus,
+  getEventOpenUrl,
   groupEventsByDate,
   useCalendarStore,
 } from "../../services/calendar";
@@ -159,10 +160,19 @@ const CalendarEventRow: React.FC<CalendarEventRowProps> = ({
 
   const accentColor = event.feedColor || "var(--tint)";
 
-  const handleRowClick = (e: React.MouseEvent) => {
-    if (isTask) {
-      e.stopPropagation();
+  const handleOpenEvent = (e?: React.MouseEvent | React.KeyboardEvent) => {
+    e?.stopPropagation();
+    if (isTask && !event.eventUrl) {
       onOpenTasks();
+      return;
+    }
+    openBrowserUrl(getEventOpenUrl(event));
+  };
+
+  const handleRowKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      handleOpenEvent(e);
     }
   };
 
@@ -174,9 +184,16 @@ const CalendarEventRow: React.FC<CalendarEventRowProps> = ({
       exit={{ opacity: 0, scale: 0.96 }}
       transition={{ type: "spring", stiffness: 520, damping: 38 }}
       className={`calendar-event-row ${isTask ? "is-task" : ""} ${isOngoing ? "is-ongoing" : ""}`}
-      onClick={handleRowClick}
+      onClick={handleOpenEvent}
+      onKeyDown={handleRowKeyDown}
+      role="button"
+      tabIndex={0}
       data-no-drag="true"
-      title={isTask ? `${event.title} (Click to open Tasks)` : event.title}
+      title={
+        isTask && !event.eventUrl
+          ? `${event.title} (Click to open Tasks)`
+          : `${event.title} (Click to open in Google Calendar)`
+      }
     >
       {/* 3px feed color accent stripe */}
       <span

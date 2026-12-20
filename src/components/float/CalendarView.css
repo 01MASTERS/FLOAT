@@ -96,10 +96,16 @@
   background: var(--fill-1);
   transition: background 0.12s ease, border-color 0.12s ease;
   user-select: none;
+  cursor: pointer;
 }
 
 .calendar-event-row:hover {
   background: var(--fill-2);
+}
+
+.calendar-event-row:focus-visible {
+  outline: 1.5px solid var(--tint);
+  outline-offset: -1.5px;
 }
 
 .calendar-event-row.is-task {
