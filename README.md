@@ -17,9 +17,9 @@ The time (and date) on the idle island, and FLOAT's own icon. Plus, from 3.0: a 
 - **Optional Orb Mode**: Prefer a floating circle? Set Idle Behavior to Orb and the island shrinks to a 48×48 orb after ~3 seconds untouched.
 - **Interactive Awakening**: Hovering over or interacting with the Orb smoothly restores the active compact pill.
 - **Spotify & Windows GSMTC Media Integration**: Universal support for Spotify, Apple Music, YouTube, and browser playback via Windows Global System Media Transport Controls.
-- **Companion Extension (Chrome, Edge, Brave)**: Every YouTube, Instagram or Twitch tab becomes its own source with artwork, progress and a LIVE state, and downloads show their progress on the island. It talks only to FLOAT on your PC (`127.0.0.1`) with a private token. Install it from Settings › Setup Guide.
-- **Gmail**: New unread mail on the island and in Activity; a click opens that conversation. Read-only access through your own Google OAuth client.
-- **Antigravity and Claude Code Tasks**: Running agents show up on their own; other builds can report progress with `scripts/float-task.ps1`.
+- **Companion Extension (Chrome, Edge, Brave)**: Every YouTube, Instagram or Twitch tab becomes its own source with artwork, progress and a LIVE state, and downloads can be paused and resumed from the island. Load it and it links by itself: FLOAT recognises it by its extension id, and it talks only to FLOAT on your PC (`127.0.0.1`). The setup program puts it in `Documents\FLOAT\chrome-extension`.
+- **Gmail**: New unread mail on the island and in Activity; a click opens that conversation. It comes through the extension from the browser you're signed in to, with no API key or extra sign-in.
+- **Agents tab**: The live checklist of every running Claude Code and Antigravity task, step by step, with nothing to set up. Other builds can report progress with `scripts/float-task.ps1`, and Settings › Live Status shows what each feature is doing.
 - **Auto-Hide**: Optionally keep the pill off screen until the cursor touches the top middle of the screen; alerts still come out.
 - **Live Audio Visualizer**: The equalizer bars follow the actual sound playing (WASAPI loopback, low/mid/high bands), falling back to a gentle animation when output is muted.
 - **Album-Art Accent**: The equalizer, progress bar and a soft glow under the notch take on the dominant color of the current album art.
@@ -276,7 +276,7 @@ FLOAT/
 
 ## 📦 Project Status
 
-**FLOAT v3.2.0** adds a Chrome extension for tabs, live streams and downloads, Gmail, Antigravity tasks, one-tap Bluetooth, an auto-hiding pill and a Setup Guide, on top of 3.1's time on the idle island and new icon, and 3.0, which added a Settings window, data backups with export and import, What's new after updates and Copy diagnostics, on top of 2.3's Clipboard superpowers, mic mute, earbud battery, Quick Notes and commands in search, 2.2's Focus Sessions, the meeting countdown and Copy Text from Anything, and 2.1's search, island shape, downloads and calls, mouse and touch settings, and in-app updates (Settings › Updates). Install the MSIX for the full experience: launch at startup, instant notifications and Wi-Fi/Bluetooth toggles need the packaged app.
+**FLOAT v3.3.0** adds an Agents tab with live checklists, an extension that needs no pairing, downloads you can pause, in-place Bluetooth pairing and a setup guide inside the installer, on top of 3.2's Chrome extension for tabs, live streams and downloads, Gmail, Antigravity tasks, one-tap Bluetooth, an auto-hiding pill and a Setup Guide, 3.1's time on the idle island and new icon, and 3.0, which added a Settings window, data backups with export and import, What's new after updates and Copy diagnostics, on top of 2.3's Clipboard superpowers, mic mute, earbud battery, Quick Notes and commands in search, 2.2's Focus Sessions, the meeting countdown and Copy Text from Anything, and 2.1's search, island shape, downloads and calls, mouse and touch settings, and in-app updates (Settings › Updates). Install the MSIX for the full experience: launch at startup, instant notifications and Wi-Fi/Bluetooth toggles need the packaged app.
 
 Glass needs Windows 11; on Windows 10 the island falls back to a solid tint.
 

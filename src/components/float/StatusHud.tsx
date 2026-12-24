@@ -3,8 +3,8 @@ import { AntigravityTaskActivity, BatteryActivity, ChromeDownloadActivity, Downl
 import { TimerIcon } from "./Timer";
 import { TrayIcon } from "./Shelf";
 import { formatTimer } from "../../activities/timerStore";
-import { AlertCircle, ArrowDownToLine, BellDot, Bluetooth, CheckCircle2, FolderOpen, Headphones, Loader2, Mail, Mic, MicOff, Moon, Phone, ScanText, Share2, Speaker, Sun, Zap } from "lucide-react";
-import { openBrowserUrl, openDownload } from "../../platform";
+import { AlertCircle, ArrowDownToLine, BellDot, Bluetooth, CheckCircle2, FolderOpen, Headphones, Loader2, Mail, Mic, MicOff, Moon, Pause, Phone, Play, ScanText, Share2, Speaker, Sun, Zap } from "lucide-react";
+import { controlChromeDownload, openBrowserUrl, openDownload } from "../../platform";
 import { AppIcon } from "./AppIcon";
 import "./StatusHud.css";
 
@@ -186,6 +186,7 @@ const ChromeDownloadHud: React.FC<{ activity: ChromeDownloadActivity }> = ({ act
   const eta = formatEta(activity.etaSec);
   const done = activity.state === "complete";
   const failed = activity.state === "interrupted";
+  const paused = activity.state === "paused";
   const sub = done
     ? "Complete"
     : failed
@@ -206,7 +207,7 @@ const ChromeDownloadHud: React.FC<{ activity: ChromeDownloadActivity }> = ({ act
           <span className="status-hud-label status-hud-file" title={activity.name}>
             {activity.name}
           </span>
-          <span className="status-hud-sublabel">{sub || (activity.state === "paused" ? "Paused" : "Downloading…")}</span>
+          <span className="status-hud-sublabel">{paused ? `Paused · ${pct}%` : sub || "Downloading…"}</span>
         </div>
         {!done && !failed && (
           <div className="status-hud-mini-track">
@@ -214,6 +215,21 @@ const ChromeDownloadHud: React.FC<{ activity: ChromeDownloadActivity }> = ({ act
           </div>
         )}
       </div>
+      {!done && !failed && (
+        <button
+          type="button"
+          className="status-hud-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            controlChromeDownload(activity.downloadId, paused ? "resume" : "pause");
+          }}
+          data-no-drag="true"
+          aria-label={paused ? "Resume download" : "Pause download"}
+          title={paused ? "Resume" : "Pause"}
+        >
+          {paused ? <Play size={12} fill="currentColor" strokeWidth={0} /> : <Pause size={12} fill="currentColor" strokeWidth={0} />}
+        </button>
+      )}
     </div>
   );
 };
@@ -239,6 +255,8 @@ const GmailHud: React.FC<{ activity: GmailActivity }> = ({ activity }) => (
 
 const AntigravityTaskHud: React.FC<{ activity: AntigravityTaskActivity }> = ({ activity }) => {
   const pct = activity.progress != null ? Math.round(Math.min(1, Math.max(0, activity.progress)) * 100) : null;
+  const doing = activity.steps.find((s) => s.status === "in_progress");
+  const count = `${activity.steps.filter((s) => s.status === "completed").length}/${activity.steps.length}`;
   const done = activity.status === "done";
   const failed = activity.status === "failed";
   return (
@@ -256,7 +274,7 @@ const AntigravityTaskHud: React.FC<{ activity: AntigravityTaskActivity }> = ({ a
             {activity.title}
           </span>
           <span className="status-hud-sublabel">
-            {done ? "Done" : failed ? "Failed" : pct != null ? `${pct}%` : activity.detail || "Running"}
+            {done ? "Done" : failed ? "Failed" : activity.steps.length > 0 ? `${count}${doing ? ` · ${doing.title}` : ""}` : pct != null ? `${pct}%` : activity.detail || "Running"}
           </span>
         </div>
         {!done && !failed && pct != null && (

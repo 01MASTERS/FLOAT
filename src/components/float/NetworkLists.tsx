@@ -14,8 +14,11 @@ import {
   bluetoothSetConnected,
   ConnectivityState,
   getBluetoothDevices,
+  getNearbyBluetooth,
   getWifiNetworks,
+  NearbyBluetoothDevice,
   openSettingsPage,
+  pairBluetooth,
   wifiConnect,
   WifiNetwork,
 } from "../../platform";
@@ -213,44 +216,61 @@ const BluetoothTypeIcon: React.FC<{ type?: string; connected: boolean }> = ({ ty
   }
 };
 
-/** Paired Bluetooth devices with direct native connect/disconnect. */
+const BusyLabel: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <span className="nl-busy">
+    <Loader2 size={11} className="nl-spin" />
+    {children}
+  </span>
+);
+
+/** What a device's row says when nothing is happening to it. */
+function bluetoothState(d: BluetoothDeviceInfo): string {
+  if (d.connected) return d.battery != null ? `Connected · ${d.battery}%` : "Connected";
+  return d.connectable ? "Connect" : "Not connected";
+}
+
+/** Paired Bluetooth devices: a click connects or disconnects, right here. */
 export const BluetoothList: React.FC<{ onBack: () => void; connected: string[] }> = ({ onBack, connected }) => {
   const [devices, setDevices] = useState<BluetoothDeviceInfo[] | null>(null);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [busy, setBusy] = useState<{ key: string; connecting: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
+  const [adding, setAdding] = useState(false);
 
-  const load = useCallback(() => {
-    setRefreshing(true);
-    getBluetoothDevices()
-      .then((list) => {
-        setDevices(list);
-        setError(null);
-      })
-      .catch((e) => setError(String(e)))
-      .finally(() => setRefreshing(false));
-  }, []);
-
-  // Refresh whenever the connected set changes.
+  // Refresh whenever the connected set changes. A device that connected on
+  // its own also settles any earlier complaint about it.
   const connectedKey = connected.join("|");
   useEffect(() => {
     let cancelled = false;
-    getBluetoothDevices().then((list) => !cancelled && setDevices(list));
+    getBluetoothDevices().then((list) => {
+      if (cancelled) return;
+      setDevices(list);
+      setError(null);
+    });
     return () => {
       cancelled = true;
     };
   }, [connectedKey]);
 
   const toggleDevice = (d: BluetoothDeviceInfo) => {
-    const key = d.address || d.name;
-    if (busyKey) return;
-    setBusyKey(key);
+    setBusy({ key: d.address || d.name, connecting: !d.connected });
     setError(null);
     bluetoothSetConnected(d.address, d.name, !d.connected)
-      .then((list) => setDevices(list))
+      .then(setDevices)
       .catch((e) => setError(String(e)))
-      .finally(() => setBusyKey(null));
+      .finally(() => setBusy(null));
   };
+
+  if (adding) {
+    return (
+      <BluetoothPairing
+        onBack={() => setAdding(false)}
+        onPaired={(list) => {
+          setDevices(list);
+          setAdding(false);
+        }}
+      />
+    );
+  }
 
   return (
     <div className="nl-view">
@@ -258,47 +278,39 @@ export const BluetoothList: React.FC<{ onBack: () => void; connected: string[] }
         title="Bluetooth"
         onBack={onBack}
         right={
-          <span className="nl-right-group">
-            <button
-              type="button"
-              className="nl-action"
-              disabled={refreshing || busyKey !== null}
-              onClick={(e) => {
-                e.stopPropagation();
-                load();
-              }}
-              data-no-drag="true"
-            >
-              {refreshing ? "Refreshing…" : "Refresh"}
-            </button>
-            <button
-              type="button"
-              className="nl-action muted"
-              onClick={(e) => {
-                e.stopPropagation();
-                openSettingsPage("bluetooth");
-              }}
-              data-no-drag="true"
-            >
-              Pair…
-            </button>
-          </span>
+          <button
+            type="button"
+            className="nl-action"
+            disabled={busy !== null}
+            onClick={(e) => {
+              e.stopPropagation();
+              setAdding(true);
+            }}
+            data-no-drag="true"
+          >
+            Add device
+          </button>
         }
       />
-      {error && <div className="nl-error">{error}</div>}
+      {error && <div className="nl-error" role="alert">{error}</div>}
       <div className="nl-list">
         {devices === null && <div className="nl-empty">Looking for devices…</div>}
         {devices?.length === 0 && <div className="nl-empty">No paired devices yet</div>}
         {devices?.map((d) => {
           const key = d.address || d.name;
-          const isBusy = busyKey === key;
           return (
             <button
               key={key}
               type="button"
               className={`nl-row nl-bt-row ${d.connected ? "connected" : ""}`}
-              disabled={busyKey !== null}
-              title={d.connected ? `Disconnect ${d.name}` : `Connect to ${d.name}`}
+              disabled={busy !== null || !d.connectable}
+              title={
+                !d.connectable
+                  ? `${d.name} connects by itself when it's on`
+                  : d.connected
+                  ? `Disconnect ${d.name}`
+                  : `Connect to ${d.name}`
+              }
               onClick={(e) => {
                 e.stopPropagation();
                 toggleDevice(d);
@@ -308,20 +320,95 @@ export const BluetoothList: React.FC<{ onBack: () => void; connected: string[] }
               <BluetoothTypeIcon type={d.deviceType} connected={d.connected} />
               <span className="nl-name">{d.name}</span>
               <span className="nl-state">
-                {isBusy ? (
-                  <span className="nl-busy">
-                    <Loader2 size={11} className="nl-spin" />
-                    {d.connected ? "Disconnecting…" : "Connecting…"}
-                  </span>
-                ) : d.connected ? (
-                  d.battery != null ? `Connected · ${d.battery}%` : "Connected"
+                {busy?.key === key ? (
+                  <BusyLabel>{busy.connecting ? "Connecting…" : "Disconnecting…"}</BusyLabel>
                 ) : (
-                  "Connect"
+                  bluetoothState(d)
                 )}
               </span>
             </button>
           );
         })}
+      </div>
+    </div>
+  );
+};
+
+/** Devices in pairing mode nearby; a click pairs one. */
+const BluetoothPairing: React.FC<{ onBack: () => void; onPaired: (devices: BluetoothDeviceInfo[]) => void }> = ({
+  onBack,
+  onPaired,
+}) => {
+  const [found, setFound] = useState<NearbyBluetoothDevice[] | null>(null);
+  const [pairing, setPairing] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const search = useCallback(() => {
+    setFound(null);
+    setError(null);
+    getNearbyBluetooth()
+      .then(setFound)
+      .catch((e) => {
+        setFound([]);
+        setError(String(e));
+      });
+  }, []);
+  useEffect(search, [search]);
+
+  const pair = (d: NearbyBluetoothDevice) => {
+    setPairing(d.id);
+    setError(null);
+    pairBluetooth(d.id)
+      .then(onPaired)
+      .catch((e) => {
+        // Codes have to be compared by a person, which Windows has a screen for.
+        if (String(e).includes("needs-code")) openSettingsPage("bluetooth");
+        else setError(String(e));
+      })
+      .finally(() => setPairing(null));
+  };
+
+  return (
+    <div className="nl-view">
+      <Header
+        title="Add device"
+        onBack={onBack}
+        right={
+          <button
+            type="button"
+            className="nl-action"
+            disabled={found === null || pairing !== null}
+            onClick={(e) => {
+              e.stopPropagation();
+              search();
+            }}
+            data-no-drag="true"
+          >
+            {found === null ? "Searching…" : "Search again"}
+          </button>
+        }
+      />
+      {error && <div className="nl-error" role="alert">{error}</div>}
+      <div className="nl-list">
+        {found === null && <div className="nl-empty">Put the device in pairing mode. This takes about 30 seconds.</div>}
+        {found?.length === 0 && !error && <div className="nl-empty">Nothing in pairing mode nearby</div>}
+        {found?.map((d) => (
+          <button
+            key={d.id}
+            type="button"
+            className="nl-row nl-bt-row"
+            disabled={pairing !== null}
+            onClick={(e) => {
+              e.stopPropagation();
+              pair(d);
+            }}
+            data-no-drag="true"
+          >
+            <BluetoothTypeIcon connected={false} />
+            <span className="nl-name">{d.name}</span>
+            <span className="nl-state">{pairing === d.id ? <BusyLabel>Pairing…</BusyLabel> : "Pair"}</span>
+          </button>
+        ))}
       </div>
     </div>
   );

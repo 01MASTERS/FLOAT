@@ -4,16 +4,16 @@
 //! `~/.gemini/antigravity*/brain/<conversation>/`, Claude Code under
 //! `~/.claude/projects/<folder>/<session>.jsonl`. Each thread here sleeps on
 //! a Windows folder-change notification, so it costs nothing while no agent
-//! is working. Only step types, the tool's own short label and the
-//! conversation title are used; nothing leaves the PC.
+//! is working. Only step types, the tool's own short label, the agent's step
+//! list and the conversation title are used; nothing leaves the PC.
 //!
 //! shortcut: the transcript formats are undocumented, so an update of either
 //! app can stop detection. `POST /api/tasks/sync` (bridge.rs) keeps working then.
 
-use crate::bridge::{self, AntigravityTaskItem};
+use crate::bridge::{self, AntigravityTaskItem, TaskStep};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -35,6 +35,10 @@ struct Agent {
     /// Where a conversation is, from the end of its transcript.
     read: fn(&str) -> Option<State>,
     title: fn(&Path, &str) -> Option<String>,
+    /// Follow a transcript line that may change the agent's step list.
+    plan: fn(&mut Plan, &Value),
+    /// Only lines with one of these are worth parsing for that.
+    plan_marks: &'static [&'static str],
 }
 
 const ANTIGRAVITY: Agent = Agent {
@@ -43,6 +47,8 @@ const ANTIGRAVITY: Agent = Agent {
     recent: antigravity_recent,
     read: antigravity_state,
     title: antigravity_title,
+    plan: antigravity_plan,
+    plan_marks: &["update_steps", "USER_INPUT"],
 };
 
 const CLAUDE: Agent = Agent {
@@ -51,6 +57,8 @@ const CLAUDE: Agent = Agent {
     recent: claude_recent,
     read: claude_state,
     title: claude_title,
+    plan: claude_plan,
+    plan_marks: &["TodoWrite", "TaskCreate", "TaskUpdate", "update_plan", r#""type":"user""#],
 };
 
 /// Whether a task was found here, rather than sent by a script.
@@ -80,6 +88,160 @@ enum State {
 /// still being written don't parse.
 fn newest_first(tail: &str) -> impl Iterator<Item = Value> + '_ {
     tail.lines().rev().filter_map(|l| serde_json::from_str(l).ok())
+}
+
+/// The checklist an agent keeps while it works, rebuilt from the calls that
+/// change it. Each transcript is read once; after that only what was added.
+#[derive(Default)]
+struct Plan {
+    read_to: u64,
+    /// Claude numbers its tasks in the order it makes them.
+    created: u32,
+    steps: Vec<(u32, TaskStep)>,
+}
+
+impl Plan {
+    fn follow(&mut self, agent: &Agent, transcript: &Path) -> Option<()> {
+        let mut file = std::fs::File::open(transcript).ok()?;
+        if file.metadata().ok()?.len() < self.read_to {
+            *self = Plan::default();
+        }
+        file.seek(SeekFrom::Start(self.read_to)).ok()?;
+        let mut lines = BufReader::new(file);
+        let mut line = Vec::new();
+        // The last line may still be being written: it is read next time.
+        while lines.read_until(b'\n', &mut line).ok()? > 0 && line.ends_with(b"\n") {
+            self.read_to += line.len() as u64;
+            let text = String::from_utf8_lossy(&line);
+            if agent.plan_marks.iter().any(|mark| text.contains(mark)) {
+                if let Ok(row) = serde_json::from_str(&text) {
+                    (agent.plan)(self, &row);
+                }
+            }
+            line.clear();
+        }
+        Some(())
+    }
+
+    /// `items` as an agent writes them, with the step's name under `title`.
+    fn replace(&mut self, items: &Value, title: &str) {
+        let Some(items) = items.as_array() else { return };
+        self.steps = items
+            .iter()
+            .filter_map(|i| Some((0, TaskStep { title: i[title].as_str()?.trim().into(), status: status_of(&i["status"]).into() })))
+            .collect();
+    }
+
+    /// You asked for something else: a completed list is history.
+    fn new_request(&mut self) {
+        if self.steps.iter().all(|(_, s)| s.status == "completed") {
+            self.steps.clear();
+        }
+    }
+
+    fn start_next(&mut self) {
+        if let Some((_, next)) = self.steps.iter_mut().find(|(_, s)| s.status == "pending") {
+            next.status = "in_progress".into();
+        }
+    }
+
+    fn complete_current(&mut self) {
+        for (_, step) in self.steps.iter_mut().filter(|(_, s)| s.status == "in_progress") {
+            step.status = "completed".into();
+        }
+    }
+
+    fn steps(&self) -> Vec<TaskStep> {
+        self.steps.iter().map(|(_, s)| s.clone()).collect()
+    }
+
+    /// Agents often leave the last step open when they finish.
+    fn finished(&mut self) -> Vec<TaskStep> {
+        if self.steps.iter().all(|(_, s)| s.status != "pending") {
+            self.complete_current();
+        }
+        self.steps()
+    }
+}
+
+fn status_of(status: &Value) -> &'static str {
+    match status.as_str() {
+        Some("completed" | "done") => "completed",
+        Some("in_progress") => "in_progress",
+        _ => "pending",
+    }
+}
+
+fn antigravity_plan(plan: &mut Plan, row: &Value) {
+    if row["type"] == "USER_INPUT" {
+        return plan.new_request();
+    }
+    for call in row["tool_calls"].as_array().into_iter().flatten().filter(|c| c["name"] == "update_steps") {
+        let steps = &call["args"]["steps"];
+        // Arguments are JSON-encoded once more.
+        match steps.as_str().and_then(|text| serde_json::from_str(text).ok()) {
+            Some(decoded) => plan.replace(&decoded, "title"),
+            None => plan.replace(steps, "title"),
+        }
+    }
+}
+
+fn is_plan_call(name: &str) -> bool {
+    matches!(name, "TodoWrite" | "TaskCreate" | "TaskUpdate" | "TaskList" | "TaskGet") || name.ends_with("__update_plan")
+}
+
+fn claude_plan(plan: &mut Plan, row: &Value) {
+    if row["isSidechain"] == true {
+        return;
+    }
+    let content = &row["message"]["content"];
+    if row["type"] == "user" {
+        if content.is_string() || content[0]["type"] == "text" {
+            plan.new_request();
+        }
+        return;
+    }
+    for call in content.as_array().into_iter().flatten().filter(|c| c["type"] == "tool_use") {
+        let input = &call["input"];
+        match call["name"].as_str().unwrap_or_default() {
+            "TodoWrite" => plan.replace(&input["todos"], "content"),
+            "TaskCreate" => {
+                plan.created += 1;
+                let title = input["subject"].as_str().unwrap_or("Task").into();
+                plan.steps.push((plan.created, TaskStep { title, status: "pending".into() }));
+            }
+            "TaskUpdate" => {
+                let id = input["taskId"].as_str().and_then(|id| id.parse::<u32>().ok());
+                if input["status"] == "deleted" {
+                    plan.steps.retain(|(known, _)| Some(*known) != id);
+                } else if let Some((_, step)) = plan.steps.iter_mut().find(|(known, _)| Some(*known) == id) {
+                    if input["status"].is_string() {
+                        step.status = status_of(&input["status"]).into();
+                    }
+                }
+            }
+            // The Claude app's own list: the whole plan, or just what moved on.
+            name if name.ends_with("__update_plan") => {
+                if input["items"].is_array() {
+                    plan.replace(&input["items"], "content");
+                } else if input["advance"] == true {
+                    plan.complete_current();
+                    plan.start_next();
+                } else {
+                    let nth = |n: &Value| (n.as_u64().unwrap_or(0) as usize).checked_sub(1);
+                    for done in input["done"].as_array().into_iter().flatten().filter_map(nth) {
+                        if let Some((_, step)) = plan.steps.get_mut(done) {
+                            step.status = "completed".into();
+                        }
+                    }
+                    if let Some((_, step)) = nth(&input["start"]).and_then(|n| plan.steps.get_mut(n)) {
+                        step.status = "in_progress".into();
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 fn antigravity_state(tail: &str) -> Option<State> {
@@ -121,7 +283,7 @@ fn claude_state(tail: &str) -> Option<State> {
         .chain(steps)
         .take_while(|s| s["type"] == "assistant" || is_result(s))
         .find_map(|s| {
-            s["message"]["content"].as_array()?.iter().rev().find(|c| c["type"] == "tool_use").map(claude_action)
+            s["message"]["content"].as_array()?.iter().rev().find(|c| c["type"] == "tool_use" && !is_plan_call(c["name"].as_str().unwrap_or_default())).map(claude_action)
         });
     Some(State::Running(action))
 }
@@ -205,13 +367,22 @@ fn antigravity_title(brain: &Path, id: &str) -> Option<String> {
 
 #[derive(Debug, PartialEq)]
 enum Change {
-    Running { id: String, action: Option<String> },
-    Done { id: String },
+    Running { id: String, action: Option<String>, steps: Vec<TaskStep> },
+    Done { id: String, steps: Vec<TaskStep> },
     Gone { id: String },
 }
 
+/// What is known of the conversations being followed.
+#[derive(Default)]
+struct Known {
+    /// As last shown: what it was doing, and its steps.
+    shown: HashMap<String, (Option<String>, Vec<TaskStep>)>,
+    plans: HashMap<String, Plan>,
+}
+
 /// Compare the transcripts on disk with the tasks already shown.
-fn scan(agent: &Agent, root: &Path, shown: &mut HashMap<String, Option<String>>) -> Vec<Change> {
+fn scan(agent: &Agent, root: &Path, known: &mut Known) -> Vec<Change> {
+    let Known { shown, plans } = known;
     let mut changes = Vec::new();
     let mut alive = Vec::new();
     for (id, path, age) in (agent.recent)(root) {
@@ -221,11 +392,21 @@ fn scan(agent: &Agent, root: &Path, shown: &mut HashMap<String, Option<String>>)
         }
         alive.push(id.clone());
         match state {
-            Some(State::Running(action)) if shown.get(&id) != Some(&action) => {
-                shown.insert(id.clone(), action.clone());
-                changes.push(Change::Running { id, action });
+            Some(State::Running(action)) => {
+                let plan = plans.entry(id.clone()).or_default();
+                let _ = plan.follow(agent, &path);
+                let now = (action.clone(), plan.steps());
+                if shown.get(&id) != Some(&now) {
+                    let steps = now.1.clone();
+                    shown.insert(id.clone(), now);
+                    changes.push(Change::Running { id, action, steps });
+                }
             }
-            Some(State::Finished) if age >= SETTLE && shown.remove(&id).is_some() => changes.push(Change::Done { id }),
+            Some(State::Finished) if age >= SETTLE && shown.remove(&id).is_some() => {
+                let plan = plans.entry(id.clone()).or_default();
+                let _ = plan.follow(agent, &path);
+                changes.push(Change::Done { id, steps: plan.finished() });
+            }
             _ => {}
         }
     }
@@ -236,6 +417,7 @@ fn scan(agent: &Agent, root: &Path, shown: &mut HashMap<String, Option<String>>)
         }
         keep
     });
+    plans.retain(|id, _| alive.contains(id));
     changes
 }
 
@@ -249,25 +431,27 @@ fn watch(app: AppHandle, agent: Agent, root: PathBuf) {
             return;
         }
     };
-    let mut shown: HashMap<String, Option<String>> = HashMap::new();
+    let mut known = Known::default();
     loop {
-        for change in scan(&agent, &root, &mut shown) {
-            let item = |id: &str, status: &str, detail: Option<String>| AntigravityTaskItem {
+        for change in scan(&agent, &root, &mut known) {
+            let item = |id: &str, status: &str, detail: Option<String>, steps: Vec<TaskStep>| AntigravityTaskItem {
                 id: format!("{}{id}", agent.id_prefix),
                 title: (agent.title)(&root, id).unwrap_or_else(|| format!("{} task", agent.name)),
                 status: status.into(),
-                progress: None,
+                progress: (!steps.is_empty())
+                    .then(|| steps.iter().filter(|s| s.status == "completed").count() as f32 / steps.len() as f32),
                 detail: detail.or(Some(agent.name.into())),
+                steps,
                 updated_at: 0,
             };
             match change {
-                Change::Running { id, action } => bridge::upsert_task(&app, item(&id, "running", action)),
-                Change::Done { id } => bridge::upsert_task(&app, item(&id, "done", None)),
+                Change::Running { id, action, steps } => bridge::upsert_task(&app, item(&id, "running", action, steps)),
+                Change::Done { id, steps } => bridge::upsert_task(&app, item(&id, "done", None, steps)),
                 Change::Gone { id } => bridge::remove_task(&app, &format!("{}{id}", agent.id_prefix)),
             }
         }
         // Only a running task needs a clock (to notice that it went quiet).
-        let timeout = if shown.is_empty() { INFINITE } else { SETTLE.as_millis() as u32 };
+        let timeout = if known.shown.is_empty() { INFINITE } else { SETTLE.as_millis() as u32 };
         let woke = unsafe { WaitForSingleObject(HANDLE(handle.0), timeout) } == WAIT_OBJECT_0;
         if woke {
             // Steps come in bursts: let one finish, then look once.
@@ -350,27 +534,27 @@ mod tests {
             f.set_modified(std::time::SystemTime::now() - age).unwrap();
         };
         let id = || "conv-1".to_string();
-        let mut shown = HashMap::new();
+        let mut known = Known::default();
 
         // Already finished when FLOAT starts: never announced.
         write(&[USER, FINAL], SETTLE);
-        assert!(scan(&ANTIGRAVITY, &brain, &mut shown).is_empty());
+        assert!(scan(&ANTIGRAVITY, &brain, &mut known).is_empty());
 
         write(&[USER, CALL], Duration::ZERO);
-        let running = Change::Running { id: id(), action: Some("Running cargo build".into()) };
-        assert_eq!(scan(&ANTIGRAVITY, &brain, &mut shown), [running]);
-        assert!(scan(&ANTIGRAVITY, &brain, &mut shown).is_empty(), "no repeat without a change");
+        let running = Change::Running { id: id(), action: Some("Running cargo build".into()), steps: vec![] };
+        assert_eq!(scan(&ANTIGRAVITY, &brain, &mut known), [running]);
+        assert!(scan(&ANTIGRAVITY, &brain, &mut known).is_empty(), "no repeat without a change");
 
         write(&[USER, CALL, FINAL], Duration::ZERO);
-        assert!(scan(&ANTIGRAVITY, &brain, &mut shown).is_empty(), "waits for it to settle");
+        assert!(scan(&ANTIGRAVITY, &brain, &mut known).is_empty(), "waits for it to settle");
         write(&[USER, CALL, FINAL], SETTLE);
-        assert_eq!(scan(&ANTIGRAVITY, &brain, &mut shown), [Change::Done { id: id() }]);
+        assert_eq!(scan(&ANTIGRAVITY, &brain, &mut known), [Change::Done { id: id(), steps: vec![] }]);
 
         // Stopped halfway: removed rather than spinning forever.
         write(&[USER, CALL], Duration::ZERO);
-        scan(&ANTIGRAVITY, &brain, &mut shown);
+        scan(&ANTIGRAVITY, &brain, &mut known);
         write(&[USER, CALL], QUIET);
-        assert_eq!(scan(&ANTIGRAVITY, &brain, &mut shown), [Change::Gone { id: id() }]);
+        assert_eq!(scan(&ANTIGRAVITY, &brain, &mut known), [Change::Gone { id: id() }]);
 
         std::fs::remove_dir_all(&brain).unwrap();
     }
@@ -405,15 +589,87 @@ mod tests {
         let projects = std::env::temp_dir().join(format!("float-claude-{}", std::process::id()));
         std::fs::create_dir_all(projects.join("app")).unwrap();
         let file = projects.join("app").join("s1.jsonl");
-        let mut shown = HashMap::new();
+        let mut known = Known::default();
         std::fs::write(&file, [ASK, BASH, TITLES].join("\n")).unwrap();
-        let running = Change::Running { id: "s1".into(), action: Some("Build the app".into()) };
-        assert_eq!(scan(&CLAUDE, &projects, &mut shown), [running]);
+        let running = Change::Running { id: "s1".into(), action: Some("Build the app".into()), steps: vec![] };
+        assert_eq!(scan(&CLAUDE, &projects, &mut known), [running]);
         assert_eq!(claude_title(&projects, "s1").as_deref(), Some("Release 3.2"));
         std::fs::write(&file, TITLES).unwrap();
-        assert!(scan(&CLAUDE, &projects, &mut shown).is_empty(), "unreadable for a moment: unchanged");
+        assert!(scan(&CLAUDE, &projects, &mut known).is_empty(), "unreadable for a moment: unchanged");
         std::fs::write(&file, [ASK, BASH, STOP].join("\n")).unwrap();
-        assert_eq!(scan(&CLAUDE, &projects, &mut shown), [Change::Gone { id: "s1".into() }]);
+        assert_eq!(scan(&CLAUDE, &projects, &mut known), [Change::Gone { id: "s1".into() }]);
         std::fs::remove_dir_all(&projects).unwrap();
+    }
+
+    fn plan_after(agent: &Agent, rows: &[Value]) -> Plan {
+        let mut plan = Plan::default();
+        rows.iter().for_each(|row| (agent.plan)(&mut plan, row));
+        plan
+    }
+
+    /// "x" completed, ">" in progress, "." pending.
+    fn marks(steps: &[TaskStep]) -> String {
+        steps.iter().map(|s| match s.status.as_str() { "completed" => 'x', "in_progress" => '>', _ => '.' }).collect()
+    }
+
+    #[test]
+    fn follows_the_steps_an_agent_plans() {
+        use serde_json::json;
+        let call = |name: &str, input: Value| json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": name, "input": input}]}});
+        let ask = || json!({"type": "user", "message": {"content": "next"}});
+        let result = || json!({"type": "user", "message": {"content": [{"type": "tool_result"}]}});
+
+        let app = "mcp__ccd_turn__update_plan";
+        let step = |c: &str, s: &str| json!({"content": c, "status": s});
+        let items = json!({"items": [step("Look", "in_progress"), step("Fix", "pending"), step("Test", "pending")]});
+        let mut rows = vec![ask(), call(app, items), result(), call(app, json!({"advance": true}))];
+        assert_eq!(marks(&plan_after(&CLAUDE, &rows).steps()), "x>.");
+        rows.push(call(app, json!({"done": [2], "start": 3})));
+        assert_eq!(marks(&plan_after(&CLAUDE, &rows).steps()), "xx>");
+        assert_eq!(marks(&plan_after(&CLAUDE, &rows).finished()), "xxx");
+        rows.push(ask());
+        assert_eq!(marks(&plan_after(&CLAUDE, &rows).steps()), "xx>", "an open list outlives a new message");
+        rows.push(call(app, json!({"advance": true})));
+        rows.push(ask());
+        assert!(plan_after(&CLAUDE, &rows).steps().is_empty());
+
+        let tasks = [
+            call("TaskCreate", json!({"subject": "One"})),
+            call("TaskCreate", json!({"subject": "Two"})),
+            call("TaskCreate", json!({"subject": "Three"})),
+            call("TaskUpdate", json!({"taskId": "1", "status": "completed"})),
+            call("TaskUpdate", json!({"taskId": "2", "status": "deleted"})),
+            call("TaskUpdate", json!({"taskId": "3", "status": "in_progress"})),
+        ];
+        assert_eq!(marks(&plan_after(&CLAUDE, &tasks).steps()), "x>");
+        let todos = call("TodoWrite", json!({"todos": [step("One", "completed"), step("Two", "pending")]}));
+        let mut unfinished = plan_after(&CLAUDE, &[todos]);
+        assert_eq!(marks(&unfinished.finished()), "x.");
+
+        let steps = r#"[{"status":"done","title":"Plan"},{"status":"in_progress","title":"Build"}]"#;
+        let agy = json!({"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "update_steps", "args": {"steps": steps}}]});
+        let plan = plan_after(&ANTIGRAVITY, &[agy]);
+        assert_eq!((marks(&plan.steps()).as_str(), plan.steps[1].1.title.as_str()), ("x>", "Build"));
+    }
+
+    #[test]
+    fn reads_only_what_was_added() {
+        use std::io::Write;
+        let file = std::env::temp_dir().join(format!("float-plan-{}.jsonl", std::process::id()));
+        let row = |steps: &str| format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","name":"TodoWrite","input":{{"todos":[{steps}]}}}}]}}}}"#);
+        std::fs::write(&file, row(r#"{"content":"One","status":"in_progress"}"#) + "\n").unwrap();
+        let mut plan = Plan::default();
+        plan.follow(&CLAUDE, &file).unwrap();
+        assert_eq!(marks(&plan.steps()), ">");
+        let next = row(r#"{"content":"One","status":"completed"}"#);
+        let mut out = std::fs::File::options().append(true).open(&file).unwrap();
+        out.write_all(&next.as_bytes()[..40]).unwrap();
+        plan.follow(&CLAUDE, &file).unwrap();
+        assert_eq!(marks(&plan.steps()), ">", "a half-written line waits");
+        out.write_all(&next.as_bytes()[40..]).unwrap();
+        out.write_all(b"\n").unwrap();
+        plan.follow(&CLAUDE, &file).unwrap();
+        assert_eq!(marks(&plan.steps()), "x");
+        std::fs::remove_file(&file).unwrap();
     }
 }

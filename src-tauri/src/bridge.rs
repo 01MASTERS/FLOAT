@@ -1,10 +1,16 @@
 //! Unified lightweight localhost bridge (`127.0.0.1:47823`) for:
-//! 1. FLOAT Companion Chrome Extension (multi-tab media, live streams, downloads)
+//! 1. FLOAT Companion Chrome Extension (multi-tab media, live streams, downloads, Gmail)
 //! 2. Task and build status pushed by scripts (`POST /api/tasks/sync`);
 //!    Antigravity's and Claude Code's own tasks are detected by `agents.rs`
 //!
-//! Uses a blocking `std::net::TcpListener` with zero busy polling and a random
-//! per-install bearer token persisted in app config (`bridge.json`).
+//! Uses a blocking `std::net::TcpListener` with zero busy polling. The browser
+//! vouches for the extension: it stamps every request with the sender's origin,
+//! which no web page can fake, and the extension's id is fixed by the key in its
+//! manifest. So there is nothing to pair. Scripts, which have no such origin,
+//! use the random per-install token in app config (`bridge.json`).
+//!
+//! shortcut: tabs and downloads of one linked browser at a time; key them by
+//! browser if people link two.
 
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -17,6 +23,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const BRIDGE_PORT: u16 = 47823;
+/// The id Chrome, Edge and Brave derive from the `key` in the manifest.
+const EXTENSION_ORIGIN: &str = "chrome-extension://lclihfibdkibbdmafijhhjagjolkpech";
 const MAX_REQUEST_BYTES: usize = 512 * 1024;
 const EXT_ACTIVE_WINDOW_MS: u64 = 35_000;
 
@@ -29,7 +37,8 @@ struct BridgeConfig {
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct BridgeCommand {
-    pub tab_id: i64,
+    /// The tab, or for a download action the download.
+    pub target: i64,
     pub action: String,
     #[serde(default)]
     pub position: Option<f64>,
@@ -96,6 +105,56 @@ pub struct ChromeDownloadItem {
     pub state: String,
 }
 
+/// Unread Gmail, as the browser that is signed in to it sees it.
+#[derive(Clone, Serialize, Deserialize, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MailStatus {
+    /// Set once the extension has looked.
+    #[serde(default)]
+    pub checked: bool,
+    #[serde(default)]
+    pub signed_in: bool,
+    #[serde(default)]
+    pub unread_count: u32,
+    #[serde(default)]
+    pub messages: Vec<MailMessage>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MailMessage {
+    pub id: String,
+    #[serde(default)]
+    pub from: String,
+    #[serde(default)]
+    pub subject: String,
+    #[serde(default)]
+    pub snippet: String,
+    #[serde(default)]
+    pub received_ms: u64,
+    /// Always built here from `id`: the click opens it in the browser.
+    #[serde(default)]
+    pub url: String,
+}
+
+/// Gmail's message ids are hex; anything else doesn't get into a link.
+fn clean_mail(mut mail: MailStatus) -> MailStatus {
+    mail.checked = true;
+    mail.messages.retain(|m| !m.id.is_empty() && m.id.len() <= 32 && m.id.chars().all(|c| c.is_ascii_hexdigit()));
+    mail.messages.truncate(20);
+    for m in &mut mail.messages {
+        m.url = format!("https://mail.google.com/mail/u/0/#all/{}", m.id);
+    }
+    mail
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, Default, PartialEq)]
+pub struct TaskStep {
+    pub title: String,
+    /// "pending" | "in_progress" | "completed"
+    pub status: String,
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct AntigravityTaskItem {
@@ -108,6 +167,9 @@ pub struct AntigravityTaskItem {
     pub progress: Option<f32>,
     #[serde(default)]
     pub detail: Option<String>,
+    /// The agent's own plan, when it keeps one.
+    #[serde(default)]
+    pub steps: Vec<TaskStep>,
     #[serde(default)]
     pub updated_at: u64,
 }
@@ -115,8 +177,6 @@ pub struct AntigravityTaskItem {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BridgeInfo {
-    pub port: u16,
-    pub token: String,
     pub running: bool,
     pub extension_connected: bool,
     pub last_seen_ms: u64,
@@ -128,7 +188,6 @@ pub struct BridgeInfo {
 }
 
 pub struct BridgeState {
-    pub port: u16,
     pub token: Mutex<String>,
     pub running: AtomicBool,
     pub last_ext_seen_ms: AtomicU64,
@@ -137,12 +196,12 @@ pub struct BridgeState {
     pub commands: (Mutex<VecDeque<BridgeCommand>>, Condvar),
     pub downloads: Mutex<Vec<ChromeDownloadItem>>,
     pub tasks: Mutex<Vec<AntigravityTaskItem>>,
+    pub mail: Mutex<MailStatus>,
 }
 
 impl Default for BridgeState {
     fn default() -> Self {
         Self {
-            port: BRIDGE_PORT,
             token: Mutex::new(String::new()),
             running: AtomicBool::new(false),
             last_ext_seen_ms: AtomicU64::new(0),
@@ -151,6 +210,7 @@ impl Default for BridgeState {
             commands: (Mutex::new(VecDeque::new()), Condvar::new()),
             downloads: Mutex::new(Vec::new()),
             tasks: Mutex::new(Vec::new()),
+            mail: Mutex::default(),
         }
     }
 }
@@ -223,20 +283,6 @@ fn load_or_create_token(app: &AppHandle) -> String {
     generate_token()
 }
 
-fn save_token(app: &AppHandle, token: &str) {
-    if let Some(path) = config_path(app) {
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Ok(json) = serde_json::to_string_pretty(&BridgeConfig {
-            port: BRIDGE_PORT,
-            token: token.to_string(),
-        }) {
-            let _ = std::fs::write(path, json);
-        }
-    }
-}
-
 fn constant_time_eq(a: &str, b: &str) -> bool {
     let (ab, bb) = (a.as_bytes(), b.as_bytes());
     if ab.len() != bb.len() {
@@ -282,7 +328,7 @@ fn wait_commands(state: &BridgeState, timeout: Duration) -> Vec<BridgeCommand> {
 
 fn write_response(stream: &mut TcpStream, status: &str, body: &str, origin: Option<&str>) {
     let allow_origin = match origin {
-        Some(o) if o.starts_with("chrome-extension://") => o,
+        Some(EXTENSION_ORIGIN) => EXTENSION_ORIGIN,
         _ => "null",
     };
     let resp = format!(
@@ -398,7 +444,7 @@ fn handle_client(mut stream: TcpStream, app: AppHandle, state: Arc<BridgeState>)
         return;
     }
 
-    // Require bearer token for all mutating/data endpoints.
+    // Everything else is for the extension, or for scripts with the token.
     let provided = headers
         .iter()
         .find(|(k, _)| k == "authorization")
@@ -410,14 +456,15 @@ fn handle_client(mut stream: TcpStream, app: AppHandle, state: Arc<BridgeState>)
                 .map(|(_, v)| v.trim())
         });
     let expected = state.token.lock().map(|t| t.clone()).unwrap_or_default();
-    if expected.is_empty() || !provided.is_some_and(|p| constant_time_eq(p, &expected)) {
+    let has_token = !expected.is_empty() && provided.is_some_and(|p| constant_time_eq(p, &expected));
+    if origin != Some(EXTENSION_ORIGIN) && !has_token {
         write_response(&mut stream, "401 Unauthorized", r#"{"error":"unauthorized"}"#, origin);
         return;
     }
 
     match (method.as_str(), path.as_str()) {
-        // The extension's popup checking its token.
-        ("GET", "/api/ping") => {
+        // The extension's popup, asking whether it is linked.
+        ("POST", "/api/ping") => {
             state.last_ext_seen_ms.store(now_ms(), Ordering::Relaxed);
             write_response(&mut stream, "200 OK", r#"{"ok":true}"#, origin);
         }
@@ -433,7 +480,8 @@ fn handle_client(mut stream: TcpStream, app: AppHandle, state: Arc<BridgeState>)
             let resp = serde_json::json!({ "ok": true, "commands": commands }).to_string();
             write_response(&mut stream, "200 OK", &resp, origin);
         }
-        ("GET", "/api/commands/wait") => {
+        // POST, because browsers leave the origin out of a plain GET.
+        ("POST", "/api/commands/wait") => {
             state.last_ext_seen_ms.store(now_ms(), Ordering::Relaxed);
             // Chrome closing drops this connection: that's how its tabs leave
             // the island at once instead of lingering as ghosts.
@@ -472,6 +520,19 @@ fn handle_client(mut stream: TcpStream, app: AppHandle, state: Arc<BridgeState>)
             if let Some(done) = req.completed {
                 let _ = app.emit("chrome-download-completed", done);
             }
+            write_response(&mut stream, "200 OK", r#"{"ok":true}"#, origin);
+        }
+        ("POST", "/api/mail/sync") => {
+            let Ok(mail) = serde_json::from_slice::<MailStatus>(&body) else {
+                write_response(&mut stream, "400 Bad Request", r#"{"error":"bad json"}"#, origin);
+                return;
+            };
+            state.last_ext_seen_ms.store(now_ms(), Ordering::Relaxed);
+            let mail = clean_mail(mail);
+            if let Ok(mut known) = state.mail.lock() {
+                *known = mail.clone();
+            }
+            let _ = app.emit("mail-changed", mail);
             write_response(&mut stream, "200 OK", r#"{"ok":true}"#, origin);
         }
         ("POST", "/api/tasks/sync") => {
@@ -542,15 +603,24 @@ const COMPANION: [(&str, &str); 7] = [
     ("float-task.ps1", include_str!("../../scripts/float-task.ps1")),
 ];
 
-/// Write the extension and the task script to Documents\FLOAT; returns that
-/// folder, and shows it in Explorer when `reveal` is set.
-#[tauri::command]
-pub fn save_companion_files(app: AppHandle, reveal: bool) -> Result<String, String> {
-    let dir = app.path().document_dir().map_err(|e| e.to_string())?.join("FLOAT");
+fn companion_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app.path().document_dir().map_err(|e| e.to_string())?.join("FLOAT"))
+}
+
+fn write_companion(dir: &std::path::Path) -> Result<(), String> {
     std::fs::create_dir_all(dir.join("chrome-extension")).map_err(|e| e.to_string())?;
     for (name, text) in COMPANION {
         std::fs::write(dir.join(name), text).map_err(|e| format!("Couldn't write {name}: {e}"))?;
     }
+    Ok(())
+}
+
+/// Write the extension and the task script to Documents\FLOAT; returns that
+/// folder, and shows it in Explorer when `reveal` is set.
+#[tauri::command]
+pub fn save_companion_files(app: AppHandle, reveal: bool) -> Result<String, String> {
+    let dir = companion_dir(&app)?;
+    write_companion(&dir)?;
     if reveal {
         std::process::Command::new("explorer").arg(&dir).spawn().map_err(|e| e.to_string())?;
     }
@@ -559,6 +629,15 @@ pub fn save_companion_files(app: AppHandle, reveal: bool) -> Result<String, Stri
 
 pub fn init(app: &mut tauri::App) {
     let handle = app.handle().clone();
+    // An update brings a newer extension; the browser loads it when it restarts.
+    if let Ok(dir) = companion_dir(&handle) {
+        let installed = std::fs::read_to_string(dir.join(COMPANION[0].0));
+        if installed.is_ok_and(|manifest| manifest != COMPANION[0].1) {
+            if let Err(e) = write_companion(&dir) {
+                crate::elog!("[BRIDGE] couldn't update the extension: {e}");
+            }
+        }
+    }
     let token = load_or_create_token(&handle);
     let state = Arc::new(BridgeState {
         token: Mutex::new(token),
@@ -606,8 +685,6 @@ pub fn get_bridge_info(state: tauri::State<'_, Arc<BridgeState>>) -> BridgeInfo 
     let last_task_seen_ms = state.last_task_seen_ms.load(Ordering::Relaxed);
     let extension_connected = last_seen_ms > 0 && now_ms().saturating_sub(last_seen_ms) < 120_000;
     BridgeInfo {
-        port: state.port,
-        token: state.token.lock().map(|t| t.clone()).unwrap_or_default(),
         running: state.running.load(Ordering::Relaxed),
         extension_connected,
         last_seen_ms,
@@ -619,18 +696,27 @@ pub fn get_bridge_info(state: tauri::State<'_, Arc<BridgeState>>) -> BridgeInfo 
 }
 
 #[tauri::command]
-pub fn regenerate_bridge_token(app: AppHandle, state: tauri::State<'_, Arc<BridgeState>>) -> String {
-    let next = generate_token();
-    if let Ok(mut t) = state.token.lock() {
-        *t = next.clone();
-    }
-    save_token(&app, &next);
-    next
+pub fn get_chrome_downloads(state: tauri::State<'_, Arc<BridgeState>>) -> Vec<ChromeDownloadItem> {
+    state.downloads.lock().map(|d| d.clone()).unwrap_or_default()
+}
+
+/// Pause, resume or cancel a download in the linked browser.
+#[tauri::command]
+pub fn control_chrome_download(app: AppHandle, id: String, action: String) -> Result<(), String> {
+    let action = match action.as_str() {
+        "pause" => "pauseDownload",
+        "resume" => "resumeDownload",
+        "cancel" => "cancelDownload",
+        _ => return Err("unknown download action".into()),
+    };
+    let target = id.parse().map_err(|_| "unknown download")?;
+    enqueue_command(&app, BridgeCommand { target, action: action.into(), position: None });
+    Ok(())
 }
 
 #[tauri::command]
-pub fn get_chrome_downloads(state: tauri::State<'_, Arc<BridgeState>>) -> Vec<ChromeDownloadItem> {
-    state.downloads.lock().map(|d| d.clone()).unwrap_or_default()
+pub fn get_mail(state: tauri::State<'_, Arc<BridgeState>>) -> MailStatus {
+    state.mail.lock().map(|m| m.clone()).unwrap_or_default()
 }
 
 #[tauri::command]
@@ -666,6 +752,24 @@ mod tests {
         assert!(tasks.iter().all(|t| t.id != "build"));
         put_task(&mut tasks, task("never-seen", "cancelled"));
         assert!(tasks.iter().all(|t| t.id != "never-seen"));
+    }
+
+    #[test]
+    fn extension_id_matches_its_key() {
+        use base64::Engine;
+        use sha2::{Digest, Sha256};
+        let manifest: serde_json::Value = serde_json::from_str(COMPANION[0].1).unwrap();
+        let key = base64::engine::general_purpose::STANDARD.decode(manifest["key"].as_str().unwrap()).unwrap();
+        let id: String = Sha256::digest(key)[..16].iter().flat_map(|b| [b >> 4, b & 15]).map(|n| (b'a' + n) as char).collect();
+        assert_eq!(EXTENSION_ORIGIN, format!("chrome-extension://{id}"));
+    }
+
+    #[test]
+    fn mail_links_only_hold_message_ids() {
+        let message = |id: &str| MailMessage { id: id.into(), url: "https://evil.example".into(), ..Default::default() };
+        let mail = clean_mail(MailStatus { messages: vec![message("18c2f0a1"), message("../x"), message("")], ..Default::default() });
+        assert_eq!(mail.messages.len(), 1);
+        assert_eq!(mail.messages[0].url, "https://mail.google.com/mail/u/0/#all/18c2f0a1");
     }
 
     #[test]

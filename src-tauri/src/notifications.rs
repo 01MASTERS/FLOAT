@@ -264,7 +264,28 @@ fn extract_clsid_from_manifest(xml: &str) -> Option<windows::core::GUID> {
     None
 }
 
-fn resolve_toast_activator_clsid(app_id: &str) -> Option<windows::core::GUID> {
+/// Desktop apps (Chrome, Edge, Slack...) name the class that handles a click on
+/// their notifications in their Start menu shortcut.
+fn activator_from_shortcut(shortcut: &std::path::Path) -> Option<windows::core::GUID> {
+    use windows::core::{GUID, HSTRING};
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+    use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
+    use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreFromParsingName, GPS_DEFAULT, PROPERTYKEY};
+    /// System.AppUserModel.ToastActivatorCLSID
+    const KEY: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3), pid: 26 };
+    const VT_CLSID: u16 = 72;
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let store: IPropertyStore = SHGetPropertyStoreFromParsingName(&HSTRING::from(shortcut), None, GPS_DEFAULT).ok()?;
+        let mut value = store.GetValue(&KEY).ok()?;
+        let inner = &value.Anonymous.Anonymous;
+        let id = (inner.vt.0 == VT_CLSID && !inner.Anonymous.puuid.is_null()).then(|| *inner.Anonymous.puuid);
+        let _ = PropVariantClear(&mut value);
+        id
+    }
+}
+
+fn resolve_toast_activator_clsid(app_id: &str, app_name: Option<&str>) -> Option<windows::core::GUID> {
     let clean = app_id.trim();
     if clean.is_empty() {
         return None;
@@ -317,7 +338,7 @@ fn resolve_toast_activator_clsid(app_id: &str) -> Option<windows::core::GUID> {
         }
     }
 
-    None
+    activator_from_shortcut(&find_start_menu_shortcut(app_name?)?)
 }
 
 fn extract_exe_path_from_command(cmd: &str) -> Option<std::path::PathBuf> {
@@ -1061,7 +1082,7 @@ pub fn open_notification_app(
 
     // 1. Try COM INotificationActivationCallback if the app registers a ToastActivatorCLSID (e.g. WhatsApp, Slack)
     if !clean_aumid.is_empty() {
-        if let Some(clsid) = resolve_toast_activator_clsid(clean_aumid) {
+        if let Some(clsid) = resolve_toast_activator_clsid(clean_aumid, app_name.as_deref()) {
             unsafe {
                 use windows::Win32::System::Com::{
                     CoCreateInstance, CoInitializeEx, CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED,
@@ -1087,9 +1108,9 @@ pub fn open_notification_app(
     }
 
     // 2. If launch_args is a protocol URI (e.g. antigravity-ide://, whatsapp://, slack://, discord://, spotify:, http://, https://, etc.)
-    if (args_str.contains("://") || (args_str.contains(':') && !args_str.contains(' ') && !args_str.contains('=')))
-        && !args_str.starts_with("shell:")
-    {
+    // (Chrome's own launch data merely has a web address in it.)
+    let is_scheme = |s: &str| s.starts_with(|c: char| c.is_ascii_alphabetic()) && s.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
+    if extract_protocol_scheme(args_str).is_some_and(|s| s != "shell" && is_scheme(&s)) {
         dlog!("[NOTIFICATIONS] Launching protocol URI: {}", args_str);
         if win32_shell_open(args_str, None) {
             dlog!("[NOTIFICATIONS] Successfully launched protocol URI via ShellExecuteW");
@@ -1236,4 +1257,19 @@ pub async fn get_active_notifications(
         }
     }
     Ok(Vec::new())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Reads (never activates) what this PC's Chrome registered, if it's here.
+    #[test]
+    fn finds_who_handles_a_notification_click() {
+        let chrome = find_start_menu_shortcut("Google Chrome").and_then(|s| activator_from_shortcut(&s));
+        println!("chrome: {chrome:?}");
+        assert!(chrome.is_none_or(|id| id != windows::core::GUID::zeroed()));
+        // Chrome's launch data has an address in it but isn't one.
+        assert_ne!(extract_protocol_scheme("https://a.b/c").as_deref(), extract_protocol_scheme("0|0|Default|0|https://a.b/|x").as_deref());
+    }
 }

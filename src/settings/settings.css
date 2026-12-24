@@ -746,3 +746,19 @@ body:has(.sw),
   text-align: center;
   color: var(--label-2);
 }
+
+.sw-live-runs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 300px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--label-2);
+}
+
+.sw-live-runs > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

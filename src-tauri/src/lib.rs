@@ -22,7 +22,6 @@ mod datastore;
 mod diag;
 mod downloads;
 mod focus;
-mod gmail;
 mod hotkeys;
 mod lyrics;
 mod media;
@@ -134,6 +133,8 @@ pub fn run() {
             connectivity::wifi_connect,
             connectivity::bluetooth_devices,
             connectivity::bluetooth_set_connected,
+            connectivity::bluetooth_nearby,
+            connectivity::bluetooth_pair,
             clipboard::get_clipboard_history,
             clipboard::copy_clipboard_entry,
             clipboard::remove_clipboard_entry,
@@ -160,16 +161,13 @@ pub fn run() {
             media::get_album_art,
             media::select_media_session,
             bridge::get_bridge_info,
-            bridge::regenerate_bridge_token,
             bridge::get_chrome_downloads,
+            bridge::control_chrome_download,
+            bridge::get_mail,
             bridge::get_antigravity_tasks,
             bridge::dismiss_antigravity_task,
             bridge::save_companion_files,
             focus::get_focus_presence,
-            gmail::gmail_get_status,
-            gmail::gmail_start_auth,
-            gmail::gmail_refresh,
-            gmail::gmail_disconnect,
             notifications::notification_access,
             notifications::remove_notification,
             notifications::clear_all_notifications,
@@ -184,7 +182,6 @@ pub fn run() {
             downloads::init(app);
             bridge::init(app);
             agents::init(app);
-            gmail::init(app);
             if let Err(e) = window::init(app) {
                 crate::elog!("Failed to init window: {}", e);
             }

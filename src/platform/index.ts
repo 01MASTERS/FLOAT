@@ -630,6 +630,13 @@ export interface BluetoothDeviceInfo {
   connected: boolean;
   deviceType: "headphones" | "speaker" | "keyboard" | "mouse" | "phone" | "controller" | "other";
   battery: number | null;
+  /** False for mice, keyboards and controllers: those connect themselves. */
+  connectable: boolean;
+}
+
+export interface NearbyBluetoothDevice {
+  id: string;
+  name: string;
 }
 
 export type SystemCommand = "lock" | "sleep" | "restart" | "shutdown" | "signout" | "dark" | "light" | "recyclebin" | "mic";
@@ -668,6 +675,16 @@ export async function bluetoothSetConnected(
     name,
     connect,
   });
+}
+
+/** Devices in pairing mode nearby; takes up to half a minute. */
+export async function getNearbyBluetooth(): Promise<NearbyBluetoothDevice[]> {
+  return await invoke<NearbyBluetoothDevice[]>("bluetooth_nearby");
+}
+
+/** Pair a nearby device. Rejects with "needs-code" when it asks for one. */
+export async function pairBluetooth(id: string): Promise<BluetoothDeviceInfo[]> {
+  return await invoke<BluetoothDeviceInfo[]>("bluetooth_pair", { id });
 }
 
 export type SettingsPage =
@@ -1096,6 +1113,7 @@ export async function subscribeToNotificationPresence(
 
 export async function removeNotification(id: number): Promise<void> {
   try {
+    await opening;
     await invoke("remove_notification", { id });
   } catch (e) {
     console.error("removeNotification failed:", e);
@@ -1228,8 +1246,6 @@ export async function mediaFocusSource(sessionId?: string): Promise<void> {
 /* ------------------------------------------------------------------ */
 
 export interface BridgeInfo {
-  port: number;
-  token: string;
   running: boolean;
   extensionConnected: boolean;
   lastSeenMs: number;
@@ -1256,20 +1272,19 @@ export interface AntigravityTaskItem {
   status: "running" | "done" | "failed" | "cancelled";
   progress: number | null;
   detail: string | null;
+  /** The agent's own checklist; empty when it keeps none. */
+  steps: TaskStep[];
   updatedAt: number;
+}
+
+export interface TaskStep {
+  title: string;
+  status: "pending" | "in_progress" | "completed";
 }
 
 export async function getBridgeInfo(): Promise<BridgeInfo | null> {
   try {
     return await invoke<BridgeInfo>("get_bridge_info");
-  } catch {
-    return null;
-  }
-}
-
-export async function regenerateBridgeToken(): Promise<string | null> {
-  try {
-    return await invoke<string>("regenerate_bridge_token");
   } catch {
     return null;
   }
@@ -1309,6 +1324,10 @@ export async function subscribeToChromeDownloadCompleted(
   return await listen<ChromeDownloadItem>("chrome-download-completed", (e) => callback(e.payload));
 }
 
+export async function controlChromeDownload(id: string, action: "pause" | "resume" | "cancel"): Promise<void> {
+  await invoke("control_chrome_download", { id, action }).catch((e) => console.error("controlChromeDownload failed:", e));
+}
+
 export async function getAntigravityTasks(): Promise<AntigravityTaskItem[]> {
   try {
     return await invoke<AntigravityTaskItem[]>("get_antigravity_tasks");
@@ -1332,61 +1351,48 @@ export async function dismissAntigravityTask(id: string): Promise<void> {
 }
 
 /* ------------------------------------------------------------------ */
-/*  Gmail Unread Sync (Local OAuth 2.0 PKCE + DPAPI)                   */
+/*  Unread Gmail (through the browser extension's own sign-in)         */
 /* ------------------------------------------------------------------ */
 
-export interface GmailMessage {
+export interface MailMessage {
   id: string;
-  threadId: string;
-  subject: string;
   from: string;
+  subject: string;
   snippet: string;
-  date: string;
+  receivedMs: number;
   url: string;
-  internalDateMs: number;
 }
 
-export interface GmailStatus {
-  configured: boolean;
-  connected: boolean;
-  clientId: string;
-  email: string | null;
+export interface MailStatus {
+  /** The extension has looked at least once since FLOAT started. */
+  checked: boolean;
+  signedIn: boolean;
   unreadCount: number;
-  lastSyncMs: number;
-  error: string | null;
-  messages: GmailMessage[];
+  messages: MailMessage[];
 }
 
-export async function gmailGetStatus(): Promise<GmailStatus | null> {
+export async function getMail(): Promise<MailStatus | null> {
   try {
-    return await invoke<GmailStatus>("gmail_get_status");
+    return await invoke<MailStatus>("get_mail");
   } catch {
     return null;
   }
 }
 
-export async function gmailStartAuth(clientId: string, clientSecret?: string): Promise<GmailStatus> {
-  return await invoke<GmailStatus>("gmail_start_auth", {
-    clientId,
-    clientSecret: clientSecret || null,
-  });
+export async function subscribeToMail(callback: (mail: MailStatus) => void): Promise<UnlistenFn> {
+  return await listen<MailStatus>("mail-changed", (e) => callback(e.payload));
 }
 
-export async function gmailRefresh(): Promise<GmailStatus> {
-  return await invoke<GmailStatus>("gmail_refresh");
-}
-
-export async function gmailDisconnect(): Promise<GmailStatus> {
-  return await invoke<GmailStatus>("gmail_disconnect");
-}
-
-export async function subscribeToGmail(callback: (status: GmailStatus) => void): Promise<UnlistenFn> {
-  return await listen<GmailStatus>("gmail-updated", (e) => callback(e.payload));
-}
+// The app a click goes to still looks its notification up, so it isn't
+// removed until that has had time to happen.
+const OPEN_SETTLE_MS = 2000;
+let opening: Promise<unknown> = Promise.resolve();
 
 export async function openNotificationApp(appId?: string, appName?: string, launchArgs?: string): Promise<void> {
   try {
-    await invoke("open_notification_app", { appId, appName, launchArgs });
+    const opened = invoke("open_notification_app", { appId, appName, launchArgs });
+    opening = opened.catch(() => {}).then(() => new Promise((done) => setTimeout(done, OPEN_SETTLE_MS)));
+    await opened;
   } catch (e) {
     console.error("openNotificationApp failed:", e);
   }

@@ -1,4 +1,4 @@
-import { CalendarEvent } from "../platform";
+import { CalendarEvent, TaskStep } from "../platform";
 import { MediaSession } from "../platform/media";
 import { MeetingLinkMatch } from "../services/calendar";
 import { TimerState } from "./timerStore";
@@ -135,6 +135,7 @@ export interface DownloadActivity {
 export interface ChromeDownloadActivity {
   kind: "chromeDownload";
   id: string;
+  downloadId: string;
   priority: number;
   name: string;
   path: string;
@@ -163,6 +164,7 @@ export interface AntigravityTaskActivity {
   status: "running" | "done" | "failed" | "cancelled";
   progress: number | null;
   detail: string | null;
+  steps: TaskStep[];
 }
 
 export interface CallActivity {

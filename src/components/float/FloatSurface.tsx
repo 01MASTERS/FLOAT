@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Bell, Calendar, CircleCheck, CloudSun, House, Inbox, Search, SlidersHorizontal, Timer } from "lucide-react";
+import { Bell, Calendar, CircleCheck, CloudSun, House, Inbox, ListChecks, Search, SlidersHorizontal, Timer } from "lucide-react";
 import { MediaSession, MultiSessionState } from "../../platform/media";
-import { AntigravityTaskItem, ChromeDownloadItem, getPasteHotkey, getSearchHotkey, GmailStatus, NotificationItem, openSettingsWindow } from "../../platform";
+import { AntigravityTaskItem, ChromeDownloadItem, getPasteHotkey, getSearchHotkey, MailStatus, NotificationItem, openSettingsWindow } from "../../platform";
 import { HomeView } from "./HomeView";
 import { CalendarView } from "./CalendarView";
 import { TrayView } from "./TrayView";
@@ -10,6 +10,7 @@ import { TasksView } from "./TasksView";
 import { TimerView } from "./TimerView";
 import { WeatherView } from "./WeatherView";
 import { FloatNotificationsView } from "./FloatNotificationsView";
+import { AgentsView } from "./AgentsView";
 import { ControlsView } from "./ControlCenter";
 import { SearchView } from "./SearchView";
 import { PasteView } from "./PasteView";
@@ -28,7 +29,7 @@ interface FloatSurfaceProps {
   onClearAllNotifications?: () => void;
   chromeDownloads?: ChromeDownloadItem[];
   antigravityTasks?: AntigravityTaskItem[];
-  gmail?: GmailStatus | null;
+  mail?: MailStatus | null;
   focusActive?: boolean;
   /** Switch to a tab from outside (the search hotkey); a new nonce re-applies it. */
   request?: SurfaceRequest | null;
@@ -42,7 +43,7 @@ export interface SurfaceRequest {
   forceWhatsNew?: boolean;
 }
 
-export type SurfaceTab = "paste" | "search" | "home" | "calendar" | "tray" | "tasks" | "timer" | "weather" | "notifications" | "controls";
+export type SurfaceTab = "paste" | "search" | "home" | "calendar" | "tray" | "tasks" | "timer" | "weather" | "agents" | "notifications" | "controls";
 
 type BarTab = Exclude<SurfaceTab, "paste">;
 
@@ -54,13 +55,14 @@ const TABS: Record<BarTab, { label: string; Icon: React.ComponentType<{ size?: n
   tasks: { label: "Tasks & Notes", Icon: CircleCheck },
   timer: { label: "Focus & Timer", Icon: Timer },
   weather: { label: "Weather", Icon: CloudSun },
+  agents: { label: "Agents & Builds", Icon: ListChecks },
   notifications: { label: "Notifications", Icon: Bell },
   controls: { label: "Controls", Icon: SlidersHorizontal },
 };
 
 // Things you do on the left; utilities & system things on the right.
 const LEFT_TABS: BarTab[] = ["home", "calendar", "tray", "tasks", "timer"];
-const RIGHT_TABS: BarTab[] = ["weather", "search", "notifications", "controls"];
+const RIGHT_TABS: BarTab[] = ["weather", "search", "agents", "notifications", "controls"];
 
 const tabTransition = { duration: 0.18, ease: [0.16, 1, 0.3, 1] as const };
 
@@ -75,7 +77,7 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
   onClearAllNotifications = () => {},
   chromeDownloads = [],
   antigravityTasks = [],
-  gmail = null,
+  mail = null,
   focusActive = false,
   request = null,
   onTabChange,
@@ -149,10 +151,9 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
         title={label}
       >
         <Icon size={16} strokeWidth={2} />
-        {tab === "notifications" &&
-          (notifications.length > 0 || chromeDownloads.length > 0 || antigravityTasks.some((t) => t.status === "running") || (gmail?.unreadCount ?? 0) > 0) && (
-            <span className="float-nav-badge" />
-          )}
+        {(tab === "notifications"
+          ? notifications.length > 0 || chromeDownloads.length > 0 || (mail?.unreadCount ?? 0) > 0
+          : tab === "agents" && antigravityTasks.some((t) => t.status === "running")) && <span className="float-nav-badge" />}
       </button>
     );
   };
@@ -211,10 +212,19 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
             onDismiss={onDismissNotification}
             onClearAll={onClearAllNotifications}
             chromeDownloads={chromeDownloads}
-            antigravityTasks={antigravityTasks}
-            gmail={gmail}
+            mail={mail}
             onOpenSettings={(section) => {
               openSettingsWindow(section);
+              onCollapse();
+            }}
+          />
+        );
+      case "agents":
+        return (
+          <AgentsView
+            tasks={antigravityTasks}
+            onOpenStatus={() => {
+              openSettingsWindow("status");
               onCollapse();
             }}
           />

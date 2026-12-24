@@ -45,9 +45,9 @@ import {
   getAntigravityTasks,
   subscribeToAntigravityTasks,
   AntigravityTaskItem,
-  gmailGetStatus,
-  subscribeToGmail,
-  GmailStatus,
+  getMail,
+  subscribeToMail,
+  MailStatus,
   checkForUpdate,
   subscribeToTextGrabbed,
   subscribeToMicMuted,
@@ -109,6 +109,8 @@ const FLOATING_IDLE_HEIGHT = 36;
 const PILL_DOCK_TOP = 6;
 const SURFACE_WIDTH = 580;
 const SURFACE_HEIGHT = 244;
+// Agents: room for a whole checklist at a glance.
+const SURFACE_TALL_HEIGHT = 336;
 const NOTIF_PREVIEW_WIDTH = 240;
 const NOTIF_PREVIEW_HEIGHT = 56;
 const QUICK_ACTIONS_WIDTH = 176;
@@ -172,6 +174,8 @@ const HOVER_CLOSE_MS = 320;
 // The extension reports downloads every second; silence means Chrome is gone.
 const DOWNLOAD_SILENT_MS = 15_000;
 const TASK_STALE_MS = 30 * 60_000;
+// Long enough to press play or resume again, then the island lets go of it.
+const PAUSED_MS = 60_000;
 
 // Morph spring per Animation Intensity. Damping ratios ~1.0 / 0.78 / 0.62:
 // subtle never overshoots, balanced settles with a slight Dynamic Island
@@ -203,9 +207,10 @@ const FloatShell: React.FC = () => {
   const notificationsRef = useRef<NotificationItem[]>([]);
   const [chromeDownloads, setChromeDownloads] = useState<ChromeDownloadItem[]>([]);
   const [antigravityTasks, setAntigravityTasks] = useState<AntigravityTaskItem[]>([]);
-  const [gmailStatus, setGmailStatus] = useState<GmailStatus | null>(null);
-  const seenGmailIdsRef = useRef<Set<string> | null>(null);
+  const [mail, setMail] = useState<MailStatus | null>(null);
+  const seenMailIdsRef = useRef<Set<string> | null>(null);
   const prevTaskStatusesRef = useRef<Map<string, string>>(new Map());
+  const downloadsPausedAt = useRef<Map<string, number>>(new Map());
   const [notificationPreviewOpen, setNotificationPreviewOpen] = useState(false);
   const [quickActionsOpen, setQuickActionsOpen] = useState(false);
   const [focusState, setFocusState] = useState<OrbFocusState | null>(null);
@@ -249,6 +254,7 @@ const FloatShell: React.FC = () => {
     isGlassSupported().then(setGlassSupported);
   }, []);
   const pasteShowingRef = useRef(false);
+  const [surfaceTab, setSurfaceTab] = useState<SurfaceTab>("home");
 
   const visualModeRef = useRef(visualMode);
   visualModeRef.current = visualMode;
@@ -324,11 +330,14 @@ const FloatShell: React.FC = () => {
       });
     }
     if (timerState.active) list.push({ kind: "timer", id: "timer", priority: ActivityPriority.timer, state: timerState });
-    const downloading = chromeDownloads.find((d) => d.state === "in_progress");
+    const downloading =
+      chromeDownloads.find((d) => d.state === "in_progress") ??
+      chromeDownloads.find((d) => clock - (downloadsPausedAt.current.get(d.id) ?? 0) < PAUSED_MS);
     if (downloading) {
       list.push({
         ...downloading,
         kind: "chromeDownload",
+        downloadId: downloading.id,
         id: `chrome-dl:${downloading.id}`,
         priority: ActivityPriority.chromeDownload,
       });
@@ -345,11 +354,17 @@ const FloatShell: React.FC = () => {
         status: runningTask.status,
         progress: runningTask.progress,
         detail: runningTask.detail,
+        steps: runningTask.steps,
       });
     }
     return list;
   }, [timerState, session, sessionDone, meetingLive, meetingSoon, nextEvent, antigravityTasks, chromeDownloads, clock]);
-  const { primary, secondary, show, dismissKind } = useActivities(activeMedia, ongoing);
+  // Players and tabs keep a paused track for hours; the panel does too, but
+  // the island only shows what is playing or was a moment ago.
+  const playedAtRef = useRef(new Map<string, number>());
+  for (const s of allSessions) if (s.isPlaying) playedAtRef.current.set(s.id, Date.now());
+  const islandMedia = activeMedia && clock - (playedAtRef.current.get(activeMedia.id) ?? 0) < PAUSED_MS ? activeMedia : null;
+  const { primary, secondary, show, dismissKind } = useActivities(islandMedia, ongoing);
 
   // --- Update available ---------------------------------------------------
   // Once a day (and shortly after launch) ask GitHub for the latest version.
@@ -710,7 +725,11 @@ const FloatShell: React.FC = () => {
       return;
     }
 
-    if (primaryRef.current?.kind === "focusSummary") {
+    if (primaryRef.current?.kind === "antigravityTask") {
+      requestTab("agents");
+    } else if (primaryRef.current?.kind === "chromeDownload") {
+      requestTab("notifications");
+    } else if (primaryRef.current?.kind === "focusSummary") {
       requestTab("notifications");
       dismissKind("focusSummary");
     } else if (primaryRef.current?.kind === "session") {
@@ -1495,11 +1514,12 @@ const FloatShell: React.FC = () => {
   const orbOpen = isOrb && (notificationPreviewOpen || quickActionsOpen);
   const isPreview = visualMode === "compactPreview";
 
+  const tallSurface = surfaceTab === "agents" && antigravityTasks.some((t) => t.steps.length > 4);
   let islandWidth: number;
   let islandHeight: number;
   let bottomRadius: number;
   if (isExpanded) {
-    [islandWidth, islandHeight, bottomRadius] = [SURFACE_WIDTH, SURFACE_HEIGHT, 30];
+    [islandWidth, islandHeight, bottomRadius] = [SURFACE_WIDTH, tallSurface ? SURFACE_TALL_HEIGHT : SURFACE_HEIGHT, 30];
   } else if (showDrop) {
     [islandWidth, islandHeight, bottomRadius] = [DROP_WIDTH, DROP_HEIGHT, 26];
   } else if (isOrb) {
@@ -1521,7 +1541,7 @@ const FloatShell: React.FC = () => {
     [islandWidth, islandHeight, bottomRadius] = [Math.max(pillWidth, 330), 46, 23];
   } else if (primary) {
     // The LIVE and source-count badges mustn't squeeze the title out.
-    const badges = primary.kind === "media" ? (activeMedia?.isLive ? 52 : 0) + (allSessions.length > 1 ? 32 : 0) : 0;
+    const badges = primary.kind === "media" ? (activeMedia?.isLive ? 52 : 0) + (allSessions.filter((x) => x.hasMedia).length > 1 ? 32 : 0) : 0;
     islandWidth = pillWidth + badges + (isPreview ? PREVIEW_EXTRA_WIDTH : 0);
     islandHeight = isPreview ? PREVIEW_HEIGHT : ACTIVITY_HEIGHT;
     bottomRadius = isPreview ? 20 : 15;
@@ -1919,6 +1939,10 @@ const FloatShell: React.FC = () => {
     let downloadsTimer: ReturnType<typeof setTimeout> | undefined;
     const handleChromeDl = (items: ChromeDownloadItem[]) => {
       clearTimeout(downloadsTimer);
+      const before = downloadsPausedAt.current;
+      downloadsPausedAt.current = new Map(
+        items.filter((d) => d.state === "paused").map((d) => [d.id, before.get(d.id) ?? Date.now()])
+      );
       setChromeDownloads(items);
       if (items.some((d) => d.state === "in_progress")) {
         downloadsTimer = setTimeout(() => setChromeDownloads([]), DOWNLOAD_SILENT_MS);
@@ -1936,7 +1960,7 @@ const FloatShell: React.FC = () => {
         );
       } else {
         show(
-          { ...done, kind: "chromeDownload", id: `chrome-dl-failed:${done.id}`, priority: ActivityPriority.download },
+          { ...done, kind: "chromeDownload", downloadId: done.id, id: `chrome-dl-failed:${done.id}`, priority: ActivityPriority.download },
           DOWNLOAD_MS
         );
       }
@@ -1959,6 +1983,7 @@ const FloatShell: React.FC = () => {
               status: t.status,
               progress: t.status === "done" ? 1 : t.progress,
               detail: t.detail,
+              steps: t.steps,
             },
             5000
           );
@@ -1968,22 +1993,14 @@ const FloatShell: React.FC = () => {
     getAntigravityTasks().then((list) => isMounted && handleTasks(list));
     unlisteners.push(subscribeToAntigravityTasks(handleTasks));
 
-    // Gmail unread messages (local OAuth 2.0 PKCE + DPAPI).
-    const handleGmail = (status: GmailStatus) => {
-      setGmailStatus(status);
-      // Before the first sync the list is empty, not read: mail already
-      // waiting must not be announced as new at every launch.
-      if (!status.connected || !status.lastSyncMs) {
-        seenGmailIdsRef.current = null;
-        return;
-      }
-      const ids = new Set(status.messages.map((m) => m.id));
-      if (seenGmailIdsRef.current === null) {
-        seenGmailIdsRef.current = ids;
-        return;
-      }
-      const newest = status.messages.find((m) => !seenGmailIdsRef.current!.has(m.id));
-      seenGmailIdsRef.current = ids;
+    // Unread Gmail, from the browser that is signed in to it.
+    const handleMail = (status: MailStatus) => {
+      setMail(status);
+      if (!status.checked || !status.signedIn) return;
+      const seen = seenMailIdsRef.current;
+      seenMailIdsRef.current = new Set([...(seen ?? []), ...status.messages.map((m) => m.id)]);
+      // Mail already waiting must not be announced as new at every launch.
+      const newest = seen && status.messages.find((m) => !seen.has(m.id));
       if (newest && settingsRef.current.notificationPresence && settingsRef.current.notificationPreview) {
         show(
           {
@@ -1998,8 +2015,8 @@ const FloatShell: React.FC = () => {
         );
       }
     };
-    gmailGetStatus().then((st) => isMounted && st && handleGmail(st));
-    unlisteners.push(subscribeToGmail(handleGmail));
+    getMail().then((m) => isMounted && m && handleMail(m));
+    unlisteners.push(subscribeToMail(handleMail));
 
     unlisteners.push(subscribeToBrightness((level) => {
       show({ kind: "brightness", id: "brightness", priority: ActivityPriority.brightness, level }, VOLUME_HUD_MS);
@@ -2175,10 +2192,11 @@ const FloatShell: React.FC = () => {
             onClearAllNotifications={handleClearAllNotifications}
             chromeDownloads={chromeDownloads}
             antigravityTasks={antigravityTasks}
-            gmail={gmailStatus}
+            mail={mail}
             focusActive={focusState?.status === "active"}
             request={surfaceRequest}
             onTabChange={(tab) => {
+              setSurfaceTab(tab);
               searchShowingRef.current = tab === "search";
               pasteShowingRef.current = tab === "paste";
             }}
@@ -2186,7 +2204,7 @@ const FloatShell: React.FC = () => {
         ) : isOrb ? (
           <FloatOrb
             key="orb"
-            media={activeMedia}
+            media={quickActionsOpen ? activeMedia : islandMedia}
             work={primary?.kind === "chromeDownload" || primary?.kind === "antigravityTask" ? primary.kind : null}
             onClick={handleOrbClick}
             notification={effectiveNotificationState}
@@ -2215,8 +2233,8 @@ const FloatShell: React.FC = () => {
           <FloatPill
             key="pill"
             onClick={handlePillClick}
-            media={activeMedia}
-            sessionCount={allSessions.length}
+            media={islandMedia}
+            sessionCount={allSessions.filter((x) => x.hasMedia).length}
             isPreview={visualMode === "compactPreview"}
             notification={pillNotification}
             isNotificationActive={isNotificationActive}
@@ -2249,7 +2267,11 @@ const FloatShell: React.FC = () => {
             size={BUBBLE_SIZE}
             docked={docked}
             gap={BUBBLE_GAP}
-            onClick={() => transitionTo("expanded", "bubble-click")}
+            onClick={() => {
+              if (bubbleActivity.kind === "antigravityTask") requestTab("agents");
+              else if (bubbleActivity.kind === "chromeDownload") requestTab("notifications");
+              transitionTo("expanded", "bubble-click");
+            }}
           />
         )}
       </AnimatePresence>

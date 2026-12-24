@@ -34,35 +34,6 @@
         background: #30d158;
         box-shadow: 0 0 6px #30d158;
       }
-      label {
-        display: block;
-        margin: 8px 0 3px;
-        font-size: 11px;
-        color: rgba(235, 235, 245, 0.6);
-      }
-      input[type="text"],
-      input[type="number"] {
-        width: 100%;
-        box-sizing: border-box;
-        padding: 6px 8px;
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        border-radius: 6px;
-        background: rgba(255, 255, 255, 0.06);
-        color: #fff;
-        font: inherit;
-      }
-      button {
-        width: 100%;
-        margin-top: 10px;
-        padding: 7px 10px;
-        border: none;
-        border-radius: 7px;
-        background: #0a84ff;
-        color: #fff;
-        font: inherit;
-        font-weight: 600;
-        cursor: pointer;
-      }
       .status {
         margin-top: 8px;
         font-size: 11px;
@@ -82,16 +53,11 @@
       <h1>FLOAT Companion</h1>
       <span id="dot" class="dot"></span>
     </div>
-    <label for="port">Bridge Port</label>
-    <input id="port" type="number" value="47823" />
-    <label for="token">Pairing Token (from FLOAT Settings › Setup)</label>
-    <input id="token" type="text" placeholder="Paste token…" spellcheck="false" />
     <label class="toggle">
       <input id="enabled" type="checkbox" checked />
-      Enable media &amp; download sync
+      Show this browser in FLOAT
     </label>
-    <button id="save">Save &amp; Test</button>
-    <div id="status" class="status">Not checked yet.</div>
+    <div id="status" class="status" role="status">Checking…</div>
     <script src="popup.js"></script>
   </body>
 </html>

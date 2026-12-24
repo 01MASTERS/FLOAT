@@ -22,18 +22,20 @@
   let playTickTimer = null;
   let trackedEl = null;
 
+  // What has been heard. Feeds are full of videos that only preload or play
+  // muted by themselves; those aren't something you are watching.
+  const heard = new WeakSet();
+  const isPlaying = (el) => !el.paused && !el.ended && el.readyState >= 2;
+
   function findPrimaryMedia() {
     const els = Array.from(document.querySelectorAll("video, audio"));
-    if (els.length === 0) return null;
-    // Prefer actively playing, then visible largest video, then any loaded element.
-    const playing = els.filter((el) => !el.paused && !el.ended && el.readyState >= 2);
-    if (playing.length > 0) {
-      return playing.sort((a, b) => areaOf(b) - areaOf(a))[0];
-    }
-    const visible = els
-      .filter((el) => el.readyState >= 1 || el.src || el.currentSrc)
-      .sort((a, b) => areaOf(b) - areaOf(a));
-    return visible[0] || null;
+    for (const el of els) if (isPlaying(el) && !el.muted && el.volume > 0) heard.add(el);
+    const byArea = (a, b) => areaOf(b) - areaOf(a);
+    const known = els.filter((el) => heard.has(el));
+    const playing = known.filter(isPlaying).sort(byArea)[0];
+    if (playing) return playing;
+    // Paused: still yours to resume, unless the page has put the video away.
+    return known.filter((el) => el.readyState >= 1 && (el instanceof HTMLAudioElement || areaOf(el) > 0)).sort(byArea)[0] || null;
   }
 
   function areaOf(el) {
@@ -197,7 +199,7 @@
   }
 
   function attachEvents() {
-    for (const evt of ["play", "pause", "ended", "volumechange", "seeked", "loadedmetadata", "durationchange"]) {
+    for (const evt of ["play", "playing", "pause", "emptied", "ended", "volumechange", "seeked", "loadedmetadata", "durationchange"]) {
       document.addEventListener(evt, () => emitSnapshot(true), true);
     }
     // YouTube and Instagram change pages without loading one.

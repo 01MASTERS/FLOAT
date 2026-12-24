@@ -512,7 +512,9 @@ fn apply_model(session: &mut MediaSession, model: &gsmtc::SessionModel) -> (bool
         let new_title = if media.title.trim().is_empty() { None } else { Some(media.title.clone()) };
         let new_artist = if media.artist.trim().is_empty() { None } else { Some(media.artist.clone()) };
         let new_album = media.album.as_ref().and_then(|a| if a.title.trim().is_empty() { None } else { Some(a.title.clone()) });
-        let has_media = new_title.is_some() || new_artist.is_some() || new_album.is_some() || session.album_art_base64.is_some();
+        // Players often leave their last track behind after stopping.
+        let ended = model.playback.as_ref().is_some_and(|p| matches!(p.status, gsmtc::PlaybackStatus::Stopped | gsmtc::PlaybackStatus::Closed));
+        let has_media = !ended && (new_title.is_some() || new_artist.is_some() || new_album.is_some() || session.album_art_base64.is_some());
 
         if session.title != new_title || session.artist != new_artist || session.album != new_album || session.has_media != has_media {
             session.title = new_title;
@@ -897,7 +899,7 @@ pub async fn media_play_pause(
 ) -> Result<(), String> {
     dlog!("[MEDIA CONTROL] play_pause requested for session {:?}", session_id);
     if let Some(tab_id) = resolve_ext_tab_id(session_id.as_deref(), &state).await {
-        crate::bridge::enqueue_command(&app, crate::bridge::BridgeCommand { tab_id, action: "playPause".into(), position: None });
+        crate::bridge::enqueue_command(&app, crate::bridge::BridgeCommand { target: tab_id, action: "playPause".into(), position: None });
         return Ok(());
     }
     if let Some(sess) = resolve_target_session(session_id.as_deref(), &state).await {
@@ -915,7 +917,7 @@ pub async fn media_next(
 ) -> Result<(), String> {
     dlog!("[MEDIA CONTROL] next requested for session {:?}", session_id);
     if let Some(tab_id) = resolve_ext_tab_id(session_id.as_deref(), &state).await {
-        crate::bridge::enqueue_command(&app, crate::bridge::BridgeCommand { tab_id, action: "next".into(), position: None });
+        crate::bridge::enqueue_command(&app, crate::bridge::BridgeCommand { target: tab_id, action: "next".into(), position: None });
         return Ok(());
     }
     if let Some(sess) = resolve_target_session(session_id.as_deref(), &state).await {
@@ -933,7 +935,7 @@ pub async fn media_prev(
 ) -> Result<(), String> {
     dlog!("[MEDIA CONTROL] prev requested for session {:?}", session_id);
     if let Some(tab_id) = resolve_ext_tab_id(session_id.as_deref(), &state).await {
-        crate::bridge::enqueue_command(&app, crate::bridge::BridgeCommand { tab_id, action: "prev".into(), position: None });
+        crate::bridge::enqueue_command(&app, crate::bridge::BridgeCommand { target: tab_id, action: "prev".into(), position: None });
         return Ok(());
     }
     if let Some(sess) = resolve_target_session(session_id.as_deref(), &state).await {
@@ -950,7 +952,7 @@ pub async fn media_toggle_mute(
     app: AppHandle,
 ) -> Result<Option<bool>, String> {
     if let Some(tab_id) = resolve_ext_tab_id(session_id.as_deref(), &state).await {
-        crate::bridge::enqueue_command(&app, crate::bridge::BridgeCommand { tab_id, action: "toggleMute".into(), position: None });
+        crate::bridge::enqueue_command(&app, crate::bridge::BridgeCommand { target: tab_id, action: "toggleMute".into(), position: None });
         let tid = match session_id {
             Some(id) => Some(id),
             None => state.selected_id.lock().await.clone(),
@@ -999,7 +1001,7 @@ pub async fn media_focus_source(
     app: AppHandle,
 ) -> Result<(), String> {
     if let Some(tab_id) = resolve_ext_tab_id(session_id.as_deref(), &state).await {
-        crate::bridge::enqueue_command(&app, crate::bridge::BridgeCommand { tab_id, action: "focusTab".into(), position: None });
+        crate::bridge::enqueue_command(&app, crate::bridge::BridgeCommand { target: tab_id, action: "focusTab".into(), position: None });
     }
     Ok(())
 }
@@ -1018,7 +1020,7 @@ pub async fn media_seek(
         crate::bridge::enqueue_command(
             &app,
             crate::bridge::BridgeCommand {
-                tab_id,
+                target: tab_id,
                 action: "seek".into(),
                 position: Some(clamped_pos),
             },
@@ -1129,6 +1131,12 @@ mod tests {
         let mut s = MediaSession { source: Some("vlc.exe".into()), ..Default::default() };
         apply_model(&mut s, &sample_model(None));
         assert!(s.has_media && !s.is_live);
+
+        // Stopped: only its name is left.
+        let mut stopped = sample_model(None);
+        stopped.playback.as_mut().unwrap().status = PlaybackStatus::Stopped;
+        apply_model(&mut s, &stopped);
+        assert!(!s.has_media);
 
         // Missing timeline -> live
         let mut s = browser();

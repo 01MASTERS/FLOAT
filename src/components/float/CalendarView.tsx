@@ -1,15 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import {
-  Cake,
-  Calendar,
-  CalendarDays,
-  CheckCircle2,
-  ExternalLink,
-  MapPin,
-  RefreshCw,
-  Video,
-} from "lucide-react";
+import { Calendar, CalendarDays, RefreshCw } from "lucide-react";
 import {
   CalendarDayGroup,
   extractMeetingLink,
@@ -72,6 +63,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     return { total: events.length, birthdays, tasks };
   }, [events]);
 
+  const next = useMemo(
+    () => events.find((ev) => ev.kind !== "birthday" && ev.kind !== "task" && !ev.allDay && ev.end > nowMs) ?? null,
+    [events, nowMs]
+  );
+
   const handleRefresh = (e: React.MouseEvent) => {
     e.stopPropagation();
     forceRefreshCalendar();
@@ -129,7 +125,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             )}
           </div>
         )}
-        <button
+        {hasFeedsConfigured && <button
           type="button"
           className={`calendar-refresh-btn ${isLoading ? "loading" : ""}`}
           onClick={handleRefresh}
@@ -139,7 +135,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           title="Refresh calendar"
         >
           <RefreshCw size={12.5} strokeWidth={2.2} className={isLoading ? "spin" : ""} />
-        </button>
+        </button>}
       </div>
 
       {!hasFeedsConfigured ? (
@@ -178,6 +174,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </div>
         </div>
       ) : (
+        <div className="calendar-columns">
+        <TodayPanel nowMs={nowMs} next={next} />
         <div className="calendar-agenda-stream" data-no-drag="true">
           <AnimatePresence initial={false}>
             {dayGroups.map((group) => {
@@ -186,7 +184,6 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 <section key={group.id} className="calendar-day-section">
                   <div className="calendar-date-header">
                     <span className={group.diffDays <= 0 ? "today" : ""}>{group.title}</span>
-                    <span className="calendar-day-count">{items.length}</span>
                   </div>
 
                   <div className="calendar-day-items">
@@ -206,8 +203,36 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             })}
           </AnimatePresence>
         </div>
+        </div>
       )}
     </div>
+  );
+};
+
+/** Today's date, and what comes next, whatever the list is scrolled to. */
+const TodayPanel: React.FC<{ nowMs: number; next: CalendarEvent | null }> = ({ nowMs, next }) => {
+  const today = new Date(nowMs);
+  const link = next && extractMeetingLink(next);
+  return (
+    <aside className="calendar-today">
+      <span className="calendar-today-weekday">{today.toLocaleDateString([], { weekday: "long" })}</span>
+      <span className="calendar-today-date">{today.getDate()}</span>
+      {next ? (
+        <button
+          type="button"
+          className="calendar-next"
+          onClick={() => openBrowserUrl(link?.url ?? getEventOpenUrl(next))}
+          title={link ? `Open ${link.label}` : next.title}
+          data-no-drag="true"
+        >
+          <span className="calendar-next-when">{formatRelativeStatus(next, nowMs)}</span>
+          <span className="calendar-next-title">{next.title}</span>
+          {link && <span className="calendar-next-link">{link.label}</span>}
+        </button>
+      ) : (
+        <span className="calendar-next-title none">Nothing coming up</span>
+      )}
+    </aside>
   );
 };
 
@@ -271,27 +296,18 @@ const CalendarEventRow: React.FC<CalendarEventRowProps> = ({
     >
       <span className="calendar-row-stripe" style={{ backgroundColor: accentColor }} />
 
-      <span className="calendar-kind-icon" style={{ color: accentColor }}>
-        {isBirthday ? (
-          <Cake size={13} strokeWidth={2.2} />
-        ) : isTask ? (
-          <CheckCircle2 size={13} strokeWidth={2.2} />
-        ) : isAllDay ? (
-          <CalendarDays size={13} strokeWidth={2.2} />
-        ) : (
-          <Calendar size={13} strokeWidth={2.2} />
-        )}
-      </span>
-
       <div className="calendar-event-main">
         <span className="calendar-event-title">{event.title}</span>
-        {showFeed && event.feedLabel && <span className="calendar-feed-label">{event.feedLabel}</span>}
+        <span className="calendar-event-sub">
+          {isBirthday ? "Birthday" : formatEventTimeRange(event)}
+          {showFeed && event.feedLabel ? ` · ${event.feedLabel}` : ""}
+        </span>
       </div>
 
-      {link && (
+      {link ? (
         <button
           type="button"
-          className="calendar-location-pill"
+          className="calendar-link"
           onClick={(e) => {
             e.stopPropagation();
             openBrowserUrl(link.url);
@@ -299,28 +315,14 @@ const CalendarEventRow: React.FC<CalendarEventRowProps> = ({
           data-no-drag="true"
           title={`Open ${link.label}`}
         >
-          {link.type === "meet" || link.type === "zoom" || link.type === "teams" ? (
-            <Video size={10} strokeWidth={2.4} />
-          ) : link.type === "map" ? (
-            <MapPin size={10} strokeWidth={2.4} />
-          ) : (
-            <ExternalLink size={10} strokeWidth={2.4} />
-          )}
-          <span>{link.label}</span>
+          {link.label}
         </button>
+      ) : (
+        // On other days it would only repeat the day's heading.
+        today && !isAllDay && !isBirthday && (
+          <span className={`calendar-relative ${isOngoing ? "ongoing" : ""}`}>{formatRelativeStatus(event, nowMs)}</span>
+        )
       )}
-
-      <div className="calendar-time-group">
-        <span className="calendar-time-range">{formatEventTimeRange(event)}</span>
-        {/* On other days it would only repeat the day's heading. */}
-        {today && (
-          <span
-            className={`calendar-relative-badge ${isOngoing ? "ongoing" : isBirthday ? "birthday" : isAllDay ? "all-day" : ""}`}
-          >
-            {formatRelativeStatus(event, nowMs)}
-          </span>
-        )}
-      </div>
     </motion.div>
   );
 };

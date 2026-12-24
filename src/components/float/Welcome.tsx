@@ -5,9 +5,12 @@ import {
   Clock,
   HardDrive,
   LifeBuoy,
+  ListChecks,
   Mail,
   MousePointer2,
+  Pause,
   Play,
+  Puzzle,
   ScanText,
   Search,
   Settings,
@@ -27,6 +30,12 @@ type Tip = { Icon: React.ElementType; title: string; text: string };
 
 /** What's new, per feature release. Patch releases have no entry, so they don't show it. */
 const WHATS_NEW: Record<string, Tip[]> = {
+  "3.3": [
+    { Icon: ListChecks, title: "Agents, step by step", text: "A tab with the live checklist of every Claude Code and Antigravity run." },
+    { Icon: Puzzle, title: "Nothing to pair", text: "Load the browser extension once: media, downloads and Gmail follow." },
+    { Icon: Pause, title: "Pause a download", text: "Pause, resume or cancel Chrome downloads from the island." },
+    { Icon: Bluetooth, title: "Bluetooth in place", text: "Connect, disconnect and add devices without leaving the island." },
+  ],
   "3.2": [
     { Icon: Play, title: "Every tab, every player", text: "Switch sources or mute one. A Chrome extension adds tabs and live streams." },
     { Icon: Mail, title: "Downloads, Gmail and tasks", text: "Chrome progress, unread mail one click away, and your AI agents' work." },
@@ -92,7 +101,7 @@ export const Welcome: React.FC<{ onDone: () => void; forceMode?: "welcome" | "wh
 
   const whatsNew = mode === "whats-new";
   const tips: Tip[] = whatsNew
-    ? (WHATS_NEW[release] ?? WHATS_NEW["3.2"])
+    ? (WHATS_NEW[release] ?? Object.values(WHATS_NEW)[0])
     : [
         { Icon: MousePointer2, title: "Hover or tap to open", text: "Esc or a click outside closes it. Drag it down to float it anywhere." },
         {

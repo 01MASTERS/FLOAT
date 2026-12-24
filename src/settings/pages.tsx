@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  Activity,
   Bell,
   CalendarDays,
   ClipboardList,
@@ -25,20 +26,23 @@ import {
   checkForUpdate,
   clearClipboardHistory,
   getAutostart,
+  AntigravityTaskItem,
+  ChromeDownloadItem,
+  getAntigravityTasks,
   getBridgeInfo,
+  getChromeDownloads,
+  getMail,
+  MailStatus,
+  subscribeToAntigravityTasks,
+  subscribeToChromeDownloads,
+  subscribeToMail,
   getCalendarEvents,
   getConnectivity,
   getNotificationAccess,
   getShortcuts,
-  gmailDisconnect,
-  gmailGetStatus,
-  gmailRefresh,
-  gmailStartAuth,
-  GmailStatus,
   installUpdate,
   openSettingsPage,
   pauseShortcuts,
-  regenerateBridgeToken,
   saveCompanionFiles,
   setAutostart,
   setShortcut,
@@ -696,24 +700,16 @@ const SetupBadge: React.FC<{ ok: boolean; label?: string }> = ({ ok, label }) =>
 const SetupGuidePage: React.FC = () => {
   const [s] = useSettings();
   const [bridge, setBridge] = useState<BridgeInfo | null>(null);
-  const [gmail, setGmail] = useState<GmailStatus | null>(null);
+  const [mail, setMail] = useState<MailStatus | null>(null);
   const [notifAccess, setNotifAccess] = useState<boolean | null>(null);
   const [filesMsg, setFilesMsg] = useState<string | null>(null);
   const [btReady, setBtReady] = useState<boolean | null>(null);
   const [wifiReady, setWifiReady] = useState<boolean | null>(null);
-  const [clientId, setClientId] = useState("");
-  const [clientSecret, setClientSecret] = useState("");
-  const [gmailBusy, setGmailBusy] = useState(false);
-  const [gmailMsg, setGmailMsg] = useState<string | null>(null);
-  const [copiedToken, setCopiedToken] = useState(false);
   const [copiedScript, setCopiedScript] = useState(false);
 
   const refreshAll = () => {
     getBridgeInfo().then(setBridge);
-    gmailGetStatus().then((st) => {
-      setGmail(st);
-      if (st?.clientId) setClientId((prev) => prev || st.clientId);
-    });
+    getMail().then(setMail);
     getNotificationAccess().then(setNotifAccess);
     getConnectivity().then((c) => {
       if (c) {
@@ -730,18 +726,6 @@ const SetupGuidePage: React.FC = () => {
     window.addEventListener("focus", refreshAll);
     return () => window.removeEventListener("focus", refreshAll);
   }, []);
-
-  const connectGmail = () => {
-    setGmailBusy(true);
-    setGmailMsg("Finish signing in inside your browser…");
-    gmailStartAuth(clientId, clientSecret || undefined)
-      .then((st) => {
-        setGmail(st);
-        setGmailMsg(st.email ? `Connected as ${st.email}` : "Connected");
-      })
-      .catch((e) => setGmailMsg(String(e)))
-      .finally(() => setGmailBusy(false));
-  };
 
   const hasCalendar = Boolean(s.calendarUrl.trim() || s.calendarFeeds.some((f) => f.enabled && f.url.trim()));
   const copyTaskCommand = async () => {
@@ -802,8 +786,8 @@ const SetupGuidePage: React.FC = () => {
       </Group>
 
       <Group
-        title="2. Companion Chrome Extension"
-        foot="Adds each YouTube, Instagram or Twitch tab as its own source, live streams and download progress. Works in Chrome, Edge and Brave, and only talks to FLOAT on this PC."
+        title="2. Browser Extension"
+        foot="Loading it is the whole setup: it links to FLOAT by itself. It adds your media tabs, live streams, downloads with pause and resume, and unread Gmail. Works in Chrome, Edge and Brave, and only talks to FLOAT on this PC."
       >
         <Row
           id="setup-ext-files"
@@ -815,7 +799,7 @@ const SetupGuidePage: React.FC = () => {
             className="sw-btn"
             onClick={() =>
               saveCompanionFiles(true)
-                .then((dir) => setFilesMsg(`Saved in ${dir}. Keep that folder: Chrome runs the extension from it.`))
+                .then((dir) => setFilesMsg(`Saved in ${dir}. Keep that folder: the browser runs the extension from it.`))
                 .catch((e) => setFilesMsg(String(e)))
             }
           >
@@ -824,7 +808,7 @@ const SetupGuidePage: React.FC = () => {
         </Row>
         <Row
           id="setup-ext-status"
-          label="Link with the browser"
+          label="Link with your browser"
           desc={
             <SetupBadge
               ok={Boolean(bridge?.extensionConnected)}
@@ -842,115 +826,26 @@ const SetupGuidePage: React.FC = () => {
             Check
           </button>
         </Row>
-        <Row id="setup-ext-token" label="Pairing token" desc="Paste it once into the extension's popup">
-          <span style={{ display: "flex", gap: 6 }}>
-            <button
-              type="button"
-              className="sw-btn primary"
-              disabled={!bridge?.token}
-              onClick={() => {
-                if (!bridge?.token) return;
-                navigator.clipboard.writeText(bridge.token).then(() => {
-                  setCopiedToken(true);
-                  setTimeout(() => setCopiedToken(false), 2000);
-                });
-              }}
-            >
-              {copiedToken ? "Copied" : "Copy token"}
-            </button>
-            <button
-              type="button"
-              className="sw-btn"
-              onClick={() =>
-                regenerateBridgeToken().then((token) => {
-                  if (token) setBridge((b) => (b ? { ...b, token } : b));
-                })
-              }
-            >
-              Regenerate
-            </button>
-          </span>
-        </Row>
-      </Group>
-
-      <Group
-        title="3. Gmail Unread Sync"
-        foot="Google asks each FLOAT user for their own free key: in Google Cloud Console enable the Gmail API, add yourself as a test user, then create an OAuth client ID of type Desktop app. FLOAT can only read mail, and the sign-in is encrypted for your Windows account."
-      >
         <Row
           id="setup-gmail-status"
-          label="Gmail connection"
+          label="Gmail"
           desc={
-            gmailMsg ? (
-              <span className="sw-status">{gmailMsg}</span>
-            ) : (
-              <SetupBadge
-                ok={Boolean(gmail?.connected) && !gmail?.error}
-                label={gmail?.error ?? (gmail?.connected ? `Connected${gmail.email ? ` as ${gmail.email}` : ""} · ${gmail.unreadCount} unread` : "Pending")}
-              />
-            )
+            <SetupBadge
+              ok={Boolean(mail?.signedIn)}
+              label={
+                mail?.signedIn
+                  ? `Connected · ${mail.unreadCount} unread`
+                  : mail?.checked
+                  ? "Pending: sign in to Gmail in that browser"
+                  : "Comes with the extension: no key or password needed"
+              }
+            />
           }
-        >
-          {gmail?.connected ? (
-            <span style={{ display: "flex", gap: 6 }}>
-              <button
-                type="button"
-                className="sw-btn"
-                disabled={gmailBusy}
-                onClick={() => {
-                  setGmailBusy(true);
-                  gmailRefresh()
-                    .then((st) => {
-                      setGmail(st);
-                      setGmailMsg(`Synced · ${st.unreadCount} unread`);
-                    })
-                    .catch((e) => setGmailMsg(String(e)))
-                    .finally(() => setGmailBusy(false));
-                }}
-              >
-                Sync now
-              </button>
-              <button
-                type="button"
-                className="sw-btn danger"
-                onClick={() => gmailDisconnect().then((st) => (setGmail(st), setGmailMsg("Disconnected")))}
-              >
-                Disconnect
-              </button>
-            </span>
-          ) : (
-            <button type="button" className="sw-btn primary" disabled={gmailBusy || !clientId.trim()} onClick={connectGmail}>
-              {gmailBusy ? "Waiting…" : "Connect Gmail"}
-            </button>
-          )}
-        </Row>
-        {!gmail?.connected && (
-          <>
-            <Row id="setup-gmail-id" label="OAuth Client ID">
-              <input
-                className="sw-field"
-                value={clientId}
-                placeholder="123456.apps.googleusercontent.com"
-                onChange={(e) => setClientId(e.target.value)}
-                spellCheck={false}
-              />
-            </Row>
-            <Row id="setup-gmail-secret" label="Client secret" desc="Shown next to the client ID in Google Cloud">
-              <input
-                className="sw-field"
-                type="password"
-                value={clientSecret}
-                placeholder="GOCSPX-…"
-                onChange={(e) => setClientSecret(e.target.value)}
-                spellCheck={false}
-              />
-            </Row>
-          </>
-        )}
+        />
       </Group>
 
       <Group
-        title="4. AI Agents & Builds"
+        title="3. AI Agents & Builds"
         foot="FLOAT follows Antigravity's and Claude Code's own activity folders on this PC. The command is for other builds: run it with -Status running, then done or failed."
       >
         <Row
@@ -988,7 +883,7 @@ const SetupGuidePage: React.FC = () => {
         </Row>
       </Group>
 
-      <Group title="5. Calendar & Weather">
+      <Group title="4. Calendar & Weather">
         <Row
           id="setup-cal"
           label="Calendar feed"
@@ -1012,6 +907,129 @@ const SetupGuidePage: React.FC = () => {
   );
 };
 
+/** Every live feature and what it is doing right now. */
+const LiveStatusPage: React.FC = () => {
+  const [s] = useSettings();
+  const [bridge, setBridge] = useState<BridgeInfo | null>(null);
+  const [notifAccess, setNotifAccess] = useState<boolean | null>(null);
+  const [tasks, setTasks] = useState<AntigravityTaskItem[]>([]);
+  const [downloads, setDownloads] = useState<ChromeDownloadItem[]>([]);
+  const [mail, setMail] = useState<MailStatus | null>(null);
+
+  useEffect(() => {
+    const check = () => {
+      getBridgeInfo().then(setBridge);
+      getNotificationAccess().then(setNotifAccess);
+    };
+    check();
+    getAntigravityTasks().then(setTasks);
+    getChromeDownloads().then(setDownloads);
+    getMail().then(setMail);
+    const unlisten = [subscribeToAntigravityTasks(setTasks), subscribeToChromeDownloads(setDownloads), subscribeToMail(setMail)];
+    const timer = setInterval(check, 5000);
+    return () => {
+      clearInterval(timer);
+      unlisten.forEach((u) => u.then((fn) => fn()));
+    };
+  }, []);
+
+  const agentRow = (id: string, label: string, prefix: string, found: boolean | undefined) => {
+    const mine = tasks.filter((t) => t.id.startsWith(prefix));
+    const running = mine.filter((t) => t.status === "running");
+    return (
+      <Row
+        id={id}
+        label={label}
+        desc={
+          <SetupBadge
+            ok={Boolean(found)}
+            label={!found ? "Not found on this PC" : running.length > 0 ? `${running.length} running` : "Ready: nothing running"}
+          />
+        }
+      >
+        <span className="sw-live-runs">
+          {running.map((t) => (
+            <span key={t.id} title={t.detail ?? undefined}>
+              {t.steps.length > 0 && `Step ${Math.min(t.steps.length, t.steps.filter((x) => x.status === "completed").length + 1)} of ${t.steps.length} · `}
+              {t.title}
+            </span>
+          ))}
+        </span>
+      </Row>
+    );
+  };
+  const linked = Boolean(bridge?.extensionConnected);
+  const active = downloads.filter((d) => d.state === "in_progress" || d.state === "paused");
+  const ownBuilds = tasks.filter((t) => t.status === "running" && !/^(claude|agy):/.test(t.id));
+
+  return (
+    <>
+      <Group title="Agents & Builds" foot="Their steps are in the island's Agents tab.">
+        {agentRow("live-claude", "Claude Code", "claude:", bridge?.claudeFound)}
+        {agentRow("live-agy", "Antigravity", "agy:", bridge?.antigravityFound)}
+        <Row
+          id="live-builds"
+          label="Your own builds"
+          desc={
+            <SetupBadge
+              ok={ownBuilds.length > 0}
+              label={ownBuilds.length > 0 ? ownBuilds.map((t) => t.title).join(", ") : "Nothing reporting"}
+            />
+          }
+        />
+      </Group>
+      <Group title="Browser">
+        <Row
+          id="live-ext"
+          label="Extension"
+          desc={<SetupBadge ok={linked} label={linked ? "Linked" : bridge?.running === false ? "Another program uses port 47823" : "Not linked"} />}
+        >
+          <button type="button" className="sw-btn" onClick={() => emit("settings-section", "setup")}>
+            Setup…
+          </button>
+        </Row>
+        <Row
+          id="live-media"
+          label="Media tabs"
+          desc={<SetupBadge ok={linked} label={linked ? `${bridge?.activeTabCount ?? 0} with sound` : "Needs the extension"} />}
+        />
+        <Row
+          id="live-downloads"
+          label="Downloads"
+          desc={
+            <SetupBadge
+              ok={linked}
+              label={!linked ? "Needs the extension" : active.length > 0 ? `${active.length} in progress: ${active.map((d) => d.name).join(", ")}` : "Ready: nothing downloading"}
+            />
+          }
+        />
+        <Row
+          id="live-mail"
+          label="Gmail"
+          desc={
+            <SetupBadge
+              ok={linked && Boolean(mail?.signedIn)}
+              label={!linked ? "Needs the extension" : mail?.signedIn ? `${mail.unreadCount} unread` : mail?.checked ? "Not signed in to Gmail in that browser" : "Checking…"}
+            />
+          }
+        />
+      </Group>
+      <Group title="Windows">
+        <Row
+          id="live-notifs"
+          label="Notifications"
+          desc={
+            <SetupBadge
+              ok={notifAccess === true && s.notificationPresence}
+              label={notifAccess === false ? "Windows doesn't let FLOAT read them" : !s.notificationPresence ? "Off in FLOAT's settings" : notifAccess ? "Listening" : "Checking…"}
+            />
+          }
+        />
+      </Group>
+    </>
+  );
+};
+
 const AboutPage: React.FC = () => {
   const [version, setVersion] = useState("");
   const [copied, setCopied] = useState<"idle" | "ok" | "error">("idle");
@@ -1026,7 +1044,7 @@ const AboutPage: React.FC = () => {
         <div style={{ color: "var(--label-2)", marginTop: 4 }}>The Dynamic Island for Windows · Version {version}</div>
       </div>
       <Group>
-        <Row id="a-whatsnew" label="What's new" desc="View the v3.2 feature highlights in the island or on GitHub">
+        <Row id="a-whatsnew" label="What's new" desc="View the feature highlights in the island or on GitHub">
           <span style={{ display: "flex", gap: 6 }}>
             <button type="button" className="sw-btn primary" onClick={() => emit("open-whats-new").catch(() => {})}>
               Open in island
@@ -1091,7 +1109,8 @@ const AboutPage: React.FC = () => {
 export const SECTIONS: Section[][] = [
   [
     { id: "general", title: "General", blurb: "Startup, your data and backups.", Icon: Settings2, tile: ["#9a9aa1", "#6e6e75"], Page: GeneralPage, rows: [["autostart", "Open at login", "startup boot launch"], ["fullscreen", "Hide in full screen", "games"], ["downloads", "Downloads and Nearby Share"], ["export", "Back up everything", "export backup save data"], ["import", "Restore from a backup", "import restore"], ["backups", "Daily backups", "backup folder"], ["reset", "Reset all settings", "defaults"]] },
-    { id: "setup", title: "Setup Guide", blurb: "Link the Chrome extension, Gmail, AI agents and permissions.", Icon: Compass, tile: ["#30d158", "#1f9d45"], Page: SetupGuidePage, rows: [["setup-win-notifs", "Windows permissions"], ["setup-ext-files", "Get the Chrome extension", "companion install download"], ["setup-ext-status", "Chrome extension link", "token pairing connected"], ["setup-gmail-status", "Gmail integration", "oauth client id"], ["setup-agy-status", "Antigravity tasks", "ai agent"], ["setup-claude-status", "Claude Code tasks", "ai agent"], ["setup-build-cmd", "Your own builds", "script progress"], ["setup-cal", "Calendar setup"], ["setup-wx", "Weather setup"]] },
+    { id: "setup", title: "Setup Guide", blurb: "Permissions, the browser extension and your AI agents.", Icon: Compass, tile: ["#30d158", "#1f9d45"], Page: SetupGuidePage, rows: [["setup-win-notifs", "Windows permissions"], ["setup-ext-files", "Get the Chrome extension", "companion install download"], ["setup-ext-status", "Chrome extension link", "connected"], ["setup-gmail-status", "Gmail", "unread mail"], ["setup-agy-status", "Antigravity tasks", "ai agent"], ["setup-claude-status", "Claude Code tasks", "ai agent"], ["setup-build-cmd", "Your own builds", "script progress"], ["setup-cal", "Calendar setup"], ["setup-wx", "Weather setup"]] },
+    { id: "status", title: "Live Status", blurb: "What each live feature is doing right now.", Icon: Activity, tile: ["#ff9f0a", "#ff6b00"], Page: LiveStatusPage, rows: [["live-claude", "Claude Code status", "ai agent running build"], ["live-agy", "Antigravity status", "ai agent running build"], ["live-builds", "Your own builds status"], ["live-ext", "Extension status", "chrome linked"], ["live-media", "Media tabs"], ["live-downloads", "Downloads status"], ["live-mail", "Gmail status"], ["live-notifs", "Notifications status"]] },
     { id: "island", title: "Island", blurb: "Its shape, size and motion.", Icon: IslandGlyph, tile: ["#3a3a3c", "#000000"], Page: IslandPage, rows: [["shape", "Shape", "notch pill"], ["idle", "When idle", "orb"], ["autohide", "Auto-hide pill", "hide top center reveal always visible"], ["clock", "Show the time", "clock date"], ["width", "Activity width", "size"], ["orb", "Orb size"], ["animation", "Animation", "spring motion"]] },
     { id: "appearance", title: "Appearance", blurb: "Black, glass and music waves.", Icon: Palette, tile: ["#5e9bff", "#2a5cff"], Page: AppearancePage, rows: [["style", "Style", "glass black auto"], ["tint", "Glass tint", "transparency"], ["waves", "Music waves", "visualizer glow"]] },
   ],

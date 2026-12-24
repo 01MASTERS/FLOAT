@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.3.0
+
+- **Agents tab.** Every Claude Code and Antigravity run with its own checklist, live: what's done, what it's on now and what's left. The pill shows the step count, and a click on it opens the tab.
+- **Live Status.** Settings › Live Status shows what each live feature is doing right now: agents, your own builds, the browser extension, downloads, Gmail and notifications.
+- **The browser extension needs no setup.** Load it and it links by itself; there is no token to paste. FLOAT accepts only this extension, recognised by the id the browser stamps on its requests. If you had it before, load it again from `Documents\FLOAT\chrome-extension`.
+- **Pause and resume downloads.** From the pill or Activity › Downloads, where you can cancel them too.
+- **Gmail without keys.** Unread mail comes from the browser you're signed in to, through the extension. The Google Cloud client and its sign-in are gone.
+- **Chrome notifications open the right page.** A click now goes to the email, chat or site it is about; it used to open Chrome with a broken address.
+- **Bluetooth connects in place.** FLOAT asks the device's own driver to connect, so phones and earbuds that were refused before now work, and it waits for the real result instead of guessing. Add new devices from the same list.
+- **No more ghost media.** Videos that only preload or play muted by themselves no longer count, stopped players are dropped, and the island lets go of paused media after a minute. The panel keeps it, so you can still resume.
+- **Notifications leave smoothly.** The last one and Clear all animate too.
+- **Calendar.** Today's date and what's next stay in view beside a calmer list.
+- **Setup in the installer.** The setup program shows what's new and walks through the browser, Windows and agents.
+
 ## 3.2.0
 
 - **Every source at once.** The media panel lists everything that's playing, switches between sources and mutes just one. An app that starts playing takes over from one that's paused.

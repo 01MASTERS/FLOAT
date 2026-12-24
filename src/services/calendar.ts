@@ -264,7 +264,8 @@ export interface MeetingLinkMatch {
 /** Inspects event location and extracts actionable meeting or map links. */
 export function extractMeetingLink(event: CalendarEvent): MeetingLinkMatch | null {
   const rawLoc = event.location?.trim();
-  if (!rawLoc) return null;
+  // Invitations often keep the link in their description instead.
+  if (!rawLoc) return event.joinUrl ? { type: "link", label: "Join", url: event.joinUrl } : null;
 
   // Search for an embedded HTTP(S) URL
   const urlMatch = rawLoc.match(/https?:\/\/[^\s<>"]+/i);
