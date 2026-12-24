@@ -58,6 +58,7 @@ export const SettingsApp: React.FC = () => {
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState<string | null>(null);
   const [focused, setFocused] = useState(true);
+  const [maximized, setMaximized] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const go = (id: string, row: string | null = null) => {
@@ -78,9 +79,13 @@ export const SettingsApp: React.FC = () => {
       w?.show().then(() => w.setFocus()).catch(() => {});
     });
     const unFocus = w?.onFocusChanged((e) => setFocused(e.payload));
+    const syncMax = () => w?.isMaximized().then(setMaximized).catch(() => {});
+    syncMax();
+    const unResize = w?.onResized(syncMax);
     const unSection = listen<string>("settings-section", (e) => go(parseSection(e.payload)));
     return () => {
       unFocus?.then((fn) => fn());
+      unResize?.then((fn) => fn());
       unSection.then((fn) => fn()).catch(() => {});
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -102,7 +107,7 @@ export const SettingsApp: React.FC = () => {
   const section = ALL_SECTIONS.find((s) => s.id === current) ?? ALL_SECTIONS[0];
 
   return (
-    <div className={`sw ${material} ${focused ? "" : "blurred"}`}>
+    <div className={`sw ${material} ${focused ? "" : "blurred"} ${maximized ? "maximized" : ""}`}>
       <aside className="sw-sidebar">
         <div className="sw-titlebar" data-tauri-drag-region>
           <TrafficLights />

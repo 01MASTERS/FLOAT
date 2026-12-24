@@ -3,6 +3,7 @@ import {
   Bell,
   CalendarDays,
   ClipboardList,
+  Compass,
   Hand,
   Info,
   Keyboard,
@@ -20,14 +21,25 @@ import { emit } from "@tauri-apps/api/event";
 import { ask, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { reloadFromDisk } from "../services/persist";
 import {
+  BridgeInfo,
   checkForUpdate,
   clearClipboardHistory,
   getAutostart,
+  getBridgeInfo,
   getCalendarEvents,
+  getConnectivity,
+  getNotificationAccess,
   getShortcuts,
+  gmailDisconnect,
+  gmailGetStatus,
+  gmailRefresh,
+  gmailStartAuth,
+  GmailStatus,
   installUpdate,
   openSettingsPage,
   pauseShortcuts,
+  regenerateBridgeToken,
+  saveCompanionFiles,
   setAutostart,
   setShortcut,
   ShortcutAction,
@@ -208,6 +220,9 @@ const IslandPage: React.FC = () => {
             options={[["alwaysPill", "Stay as the island"], ["alwaysOrb", "Shrink to an orb"], ["remember", "Remember last"]] as const}
             onChange={(idleBehavior) => update({ idleBehavior })}
           />
+        </Row>
+        <Row id="autohide" label="Auto-hide pill" desc="Hide off-screen when idle; hover the top-center edge to reveal it">
+          <Switch label="Auto-hide pill" on={s.autoHidePill} onChange={(autoHidePill) => update({ autoHidePill })} />
         </Row>
         <Row id="clock" label="Show the time" desc="On the left of the island when nothing is happening">
           <Popup
@@ -672,6 +687,331 @@ async function copyDiagnostics(): Promise<void> {
   await navigator.clipboard.writeText(report);
 }
 
+const SetupBadge: React.FC<{ ok: boolean; label?: string }> = ({ ok, label }) => (
+  <span className={`sw-status ${ok ? "ok" : ""}`} style={{ marginRight: 8, whiteSpace: "nowrap" }}>
+    {label ?? (ok ? "Connected" : "Pending")}
+  </span>
+);
+
+const SetupGuidePage: React.FC = () => {
+  const [s] = useSettings();
+  const [bridge, setBridge] = useState<BridgeInfo | null>(null);
+  const [gmail, setGmail] = useState<GmailStatus | null>(null);
+  const [notifAccess, setNotifAccess] = useState<boolean | null>(null);
+  const [filesMsg, setFilesMsg] = useState<string | null>(null);
+  const [btReady, setBtReady] = useState<boolean | null>(null);
+  const [wifiReady, setWifiReady] = useState<boolean | null>(null);
+  const [clientId, setClientId] = useState("");
+  const [clientSecret, setClientSecret] = useState("");
+  const [gmailBusy, setGmailBusy] = useState(false);
+  const [gmailMsg, setGmailMsg] = useState<string | null>(null);
+  const [copiedToken, setCopiedToken] = useState(false);
+  const [copiedScript, setCopiedScript] = useState(false);
+
+  const refreshAll = () => {
+    getBridgeInfo().then(setBridge);
+    gmailGetStatus().then((st) => {
+      setGmail(st);
+      if (st?.clientId) setClientId((prev) => prev || st.clientId);
+    });
+    getNotificationAccess().then(setNotifAccess);
+    getConnectivity().then((c) => {
+      if (c) {
+        setBtReady(c.bluetooth.available);
+        setWifiReady(c.wifi.available);
+      }
+    });
+  };
+
+  // Every step happens in another window (Chrome, Windows Settings, a
+  // browser), so coming back here is when something may have changed.
+  useEffect(() => {
+    refreshAll();
+    window.addEventListener("focus", refreshAll);
+    return () => window.removeEventListener("focus", refreshAll);
+  }, []);
+
+  const connectGmail = () => {
+    setGmailBusy(true);
+    setGmailMsg("Finish signing in inside your browser…");
+    gmailStartAuth(clientId, clientSecret || undefined)
+      .then((st) => {
+        setGmail(st);
+        setGmailMsg(st.email ? `Connected as ${st.email}` : "Connected");
+      })
+      .catch((e) => setGmailMsg(String(e)))
+      .finally(() => setGmailBusy(false));
+  };
+
+  const hasCalendar = Boolean(s.calendarUrl.trim() || s.calendarFeeds.some((f) => f.enabled && f.url.trim()));
+  const copyTaskCommand = async () => {
+    try {
+      const dir = await saveCompanionFiles(false);
+      await navigator.clipboard.writeText(
+        `powershell -ExecutionPolicy Bypass -File "${dir}\\float-task.ps1" -Id build -Title "My build" -Status running -Progress 0.5`
+      );
+      setCopiedScript(true);
+      setTimeout(() => setCopiedScript(false), 2000);
+    } catch (e) {
+      setFilesMsg(String(e));
+    }
+  };
+
+  return (
+    <>
+      <Group
+        title="1. Windows Permissions"
+        foot="Notifications, Wi-Fi scanning, and direct Bluetooth audio controls use native Windows APIs locally."
+      >
+        <Row
+          id="setup-win-notifs"
+          label="Read notifications"
+          desc={
+            <SetupBadge
+              ok={notifAccess === true && s.notificationPresence}
+              label={
+                notifAccess === false
+                  ? "Pending: allow FLOAT under Privacy & security › Notifications"
+                  : !s.notificationPresence
+                  ? "Off in FLOAT's Notifications settings"
+                  : notifAccess
+                  ? "Allowed"
+                  : "Checking…"
+              }
+            />
+          }
+        >
+          <button type="button" className="sw-btn" onClick={() => openSettingsPage(notifAccess === false ? "privacy-notifications" : "notifications")}>
+            Open…
+          </button>
+        </Row>
+        <Row
+          id="setup-win-radios"
+          label="Wi-Fi & Bluetooth radios"
+          desc={
+            <span className="sw-status">
+              Wi-Fi: {wifiReady == null ? "…" : wifiReady ? "Ready" : "Unavailable"} · Bluetooth:{" "}
+              {btReady == null ? "…" : btReady ? "Ready" : "Unavailable"}
+            </span>
+          }
+        >
+          <button type="button" className="sw-btn" onClick={refreshAll}>
+            Recheck
+          </button>
+        </Row>
+      </Group>
+
+      <Group
+        title="2. Companion Chrome Extension"
+        foot="Adds each YouTube, Instagram or Twitch tab as its own source, live streams and download progress. Works in Chrome, Edge and Brave, and only talks to FLOAT on this PC."
+      >
+        <Row
+          id="setup-ext-files"
+          label="Get the extension"
+          desc={filesMsg ?? "In chrome://extensions turn on Developer mode, choose Load unpacked and pick the chrome-extension folder"}
+        >
+          <button
+            type="button"
+            className="sw-btn"
+            onClick={() =>
+              saveCompanionFiles(true)
+                .then((dir) => setFilesMsg(`Saved in ${dir}. Keep that folder: Chrome runs the extension from it.`))
+                .catch((e) => setFilesMsg(String(e)))
+            }
+          >
+            Open folder…
+          </button>
+        </Row>
+        <Row
+          id="setup-ext-status"
+          label="Link with the browser"
+          desc={
+            <SetupBadge
+              ok={Boolean(bridge?.extensionConnected)}
+              label={
+                bridge?.extensionConnected
+                  ? `Connected · ${bridge.activeTabCount} media tab${bridge.activeTabCount === 1 ? "" : "s"}`
+                  : bridge?.running
+                  ? "Pending: waiting for the extension"
+                  : "Port 47823 is taken by another program; close it and restart FLOAT"
+              }
+            />
+          }
+        >
+          <button type="button" className="sw-btn" onClick={refreshAll}>
+            Check
+          </button>
+        </Row>
+        <Row id="setup-ext-token" label="Pairing token" desc="Paste it once into the extension's popup">
+          <span style={{ display: "flex", gap: 6 }}>
+            <button
+              type="button"
+              className="sw-btn primary"
+              disabled={!bridge?.token}
+              onClick={() => {
+                if (!bridge?.token) return;
+                navigator.clipboard.writeText(bridge.token).then(() => {
+                  setCopiedToken(true);
+                  setTimeout(() => setCopiedToken(false), 2000);
+                });
+              }}
+            >
+              {copiedToken ? "Copied" : "Copy token"}
+            </button>
+            <button
+              type="button"
+              className="sw-btn"
+              onClick={() =>
+                regenerateBridgeToken().then((token) => {
+                  if (token) setBridge((b) => (b ? { ...b, token } : b));
+                })
+              }
+            >
+              Regenerate
+            </button>
+          </span>
+        </Row>
+      </Group>
+
+      <Group
+        title="3. Gmail Unread Sync"
+        foot="Google asks each FLOAT user for their own free key: in Google Cloud Console enable the Gmail API, add yourself as a test user, then create an OAuth client ID of type Desktop app. FLOAT can only read mail, and the sign-in is encrypted for your Windows account."
+      >
+        <Row
+          id="setup-gmail-status"
+          label="Gmail connection"
+          desc={
+            gmailMsg ? (
+              <span className="sw-status">{gmailMsg}</span>
+            ) : (
+              <SetupBadge
+                ok={Boolean(gmail?.connected) && !gmail?.error}
+                label={gmail?.error ?? (gmail?.connected ? `Connected${gmail.email ? ` as ${gmail.email}` : ""} · ${gmail.unreadCount} unread` : "Pending")}
+              />
+            )
+          }
+        >
+          {gmail?.connected ? (
+            <span style={{ display: "flex", gap: 6 }}>
+              <button
+                type="button"
+                className="sw-btn"
+                disabled={gmailBusy}
+                onClick={() => {
+                  setGmailBusy(true);
+                  gmailRefresh()
+                    .then((st) => {
+                      setGmail(st);
+                      setGmailMsg(`Synced · ${st.unreadCount} unread`);
+                    })
+                    .catch((e) => setGmailMsg(String(e)))
+                    .finally(() => setGmailBusy(false));
+                }}
+              >
+                Sync now
+              </button>
+              <button
+                type="button"
+                className="sw-btn danger"
+                onClick={() => gmailDisconnect().then((st) => (setGmail(st), setGmailMsg("Disconnected")))}
+              >
+                Disconnect
+              </button>
+            </span>
+          ) : (
+            <button type="button" className="sw-btn primary" disabled={gmailBusy || !clientId.trim()} onClick={connectGmail}>
+              {gmailBusy ? "Waiting…" : "Connect Gmail"}
+            </button>
+          )}
+        </Row>
+        {!gmail?.connected && (
+          <>
+            <Row id="setup-gmail-id" label="OAuth Client ID">
+              <input
+                className="sw-field"
+                value={clientId}
+                placeholder="123456.apps.googleusercontent.com"
+                onChange={(e) => setClientId(e.target.value)}
+                spellCheck={false}
+              />
+            </Row>
+            <Row id="setup-gmail-secret" label="Client secret" desc="Shown next to the client ID in Google Cloud">
+              <input
+                className="sw-field"
+                type="password"
+                value={clientSecret}
+                placeholder="GOCSPX-…"
+                onChange={(e) => setClientSecret(e.target.value)}
+                spellCheck={false}
+              />
+            </Row>
+          </>
+        )}
+      </Group>
+
+      <Group
+        title="4. AI Agents & Builds"
+        foot="FLOAT follows Antigravity's and Claude Code's own activity folders on this PC. The command is for other builds: run it with -Status running, then done or failed."
+      >
+        <Row
+          id="setup-agy-status"
+          label="Antigravity"
+          desc={
+            <SetupBadge
+              ok={Boolean(bridge?.antigravityFound)}
+              label={bridge?.antigravityFound ? "Connected: tasks show up on their own" : "Not found on this PC. Restart FLOAT after installing it"}
+            />
+          }
+        />
+        <Row
+          id="setup-claude-status"
+          label="Claude Code"
+          desc={
+            <SetupBadge
+              ok={Boolean(bridge?.claudeFound)}
+              label={bridge?.claudeFound ? "Connected: tasks show up on their own" : "Not found on this PC. Restart FLOAT after installing it"}
+            />
+          }
+        />
+        <Row
+          id="setup-build-cmd"
+          label="Your own builds"
+          desc={bridge?.lastTaskSeenMs ? "Receiving updates from your scripts" : "Optional: report progress from any script"}
+        >
+          <button
+            type="button"
+            className="sw-btn"
+            onClick={copyTaskCommand}
+          >
+            {copiedScript ? "Copied" : "Copy command"}
+          </button>
+        </Row>
+      </Group>
+
+      <Group title="5. Calendar & Weather">
+        <Row
+          id="setup-cal"
+          label="Calendar feed"
+          desc={<SetupBadge ok={hasCalendar} label={hasCalendar ? "Configured" : "Optional"} />}
+        >
+          <button type="button" className="sw-btn" onClick={() => emit("settings-section", "calendar")}>
+            Open…
+          </button>
+        </Row>
+        <Row
+          id="setup-wx"
+          label="Weather"
+          desc={<SetupBadge ok={s.weatherEnabled} label={s.weatherEnabled ? s.weatherCity || "Auto location" : "Optional"} />}
+        >
+          <button type="button" className="sw-btn" onClick={() => emit("settings-section", "calendar")}>
+            Open…
+          </button>
+        </Row>
+      </Group>
+    </>
+  );
+};
+
 const AboutPage: React.FC = () => {
   const [version, setVersion] = useState("");
   const [copied, setCopied] = useState<"idle" | "ok" | "error">("idle");
@@ -686,10 +1026,15 @@ const AboutPage: React.FC = () => {
         <div style={{ color: "var(--label-2)", marginTop: 4 }}>The Dynamic Island for Windows · Version {version}</div>
       </div>
       <Group>
-        <Row id="a-whatsnew" label="What's new">
-          <button type="button" className="sw-btn" onClick={link(`https://github.com/Sahaj1207/FLOAT/releases/tag/v${version}`)}>
-            Release notes…
-          </button>
+        <Row id="a-whatsnew" label="What's new" desc="View the v3.2 feature highlights in the island or on GitHub">
+          <span style={{ display: "flex", gap: 6 }}>
+            <button type="button" className="sw-btn primary" onClick={() => emit("open-whats-new").catch(() => {})}>
+              Open in island
+            </button>
+            <button type="button" className="sw-btn" onClick={link(`https://github.com/Sahaj1207/FLOAT/releases/tag/v${version}`)}>
+              GitHub…
+            </button>
+          </span>
         </Row>
         <Row id="a-source" label="Source code" desc="Free and open source on GitHub">
           <button type="button" className="sw-btn" onClick={link("https://github.com/Sahaj1207/FLOAT")}>
@@ -746,7 +1091,8 @@ const AboutPage: React.FC = () => {
 export const SECTIONS: Section[][] = [
   [
     { id: "general", title: "General", blurb: "Startup, your data and backups.", Icon: Settings2, tile: ["#9a9aa1", "#6e6e75"], Page: GeneralPage, rows: [["autostart", "Open at login", "startup boot launch"], ["fullscreen", "Hide in full screen", "games"], ["downloads", "Downloads and Nearby Share"], ["export", "Back up everything", "export backup save data"], ["import", "Restore from a backup", "import restore"], ["backups", "Daily backups", "backup folder"], ["reset", "Reset all settings", "defaults"]] },
-    { id: "island", title: "Island", blurb: "Its shape, size and motion.", Icon: IslandGlyph, tile: ["#3a3a3c", "#000000"], Page: IslandPage, rows: [["shape", "Shape", "notch pill"], ["idle", "When idle", "orb"], ["clock", "Show the time", "clock date"], ["width", "Activity width", "size"], ["orb", "Orb size"], ["animation", "Animation", "spring motion"]] },
+    { id: "setup", title: "Setup Guide", blurb: "Link the Chrome extension, Gmail, AI agents and permissions.", Icon: Compass, tile: ["#30d158", "#1f9d45"], Page: SetupGuidePage, rows: [["setup-win-notifs", "Windows permissions"], ["setup-ext-files", "Get the Chrome extension", "companion install download"], ["setup-ext-status", "Chrome extension link", "token pairing connected"], ["setup-gmail-status", "Gmail integration", "oauth client id"], ["setup-agy-status", "Antigravity tasks", "ai agent"], ["setup-claude-status", "Claude Code tasks", "ai agent"], ["setup-build-cmd", "Your own builds", "script progress"], ["setup-cal", "Calendar setup"], ["setup-wx", "Weather setup"]] },
+    { id: "island", title: "Island", blurb: "Its shape, size and motion.", Icon: IslandGlyph, tile: ["#3a3a3c", "#000000"], Page: IslandPage, rows: [["shape", "Shape", "notch pill"], ["idle", "When idle", "orb"], ["autohide", "Auto-hide pill", "hide top center reveal always visible"], ["clock", "Show the time", "clock date"], ["width", "Activity width", "size"], ["orb", "Orb size"], ["animation", "Animation", "spring motion"]] },
     { id: "appearance", title: "Appearance", blurb: "Black, glass and music waves.", Icon: Palette, tile: ["#5e9bff", "#2a5cff"], Page: AppearancePage, rows: [["style", "Style", "glass black auto"], ["tint", "Glass tint", "transparency"], ["waves", "Music waves", "visualizer glow"]] },
   ],
   [

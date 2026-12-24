@@ -17,6 +17,10 @@ The time (and date) on the idle island, and FLOAT's own icon. Plus, from 3.0: a 
 - **Optional Orb Mode**: Prefer a floating circle? Set Idle Behavior to Orb and the island shrinks to a 48×48 orb after ~3 seconds untouched.
 - **Interactive Awakening**: Hovering over or interacting with the Orb smoothly restores the active compact pill.
 - **Spotify & Windows GSMTC Media Integration**: Universal support for Spotify, Apple Music, YouTube, and browser playback via Windows Global System Media Transport Controls.
+- **Companion Extension (Chrome, Edge, Brave)**: Every YouTube, Instagram or Twitch tab becomes its own source with artwork, progress and a LIVE state, and downloads show their progress on the island. It talks only to FLOAT on your PC (`127.0.0.1`) with a private token. Install it from Settings › Setup Guide.
+- **Gmail**: New unread mail on the island and in Activity; a click opens that conversation. Read-only access through your own Google OAuth client.
+- **Antigravity and Claude Code Tasks**: Running agents show up on their own; other builds can report progress with `scripts/float-task.ps1`.
+- **Auto-Hide**: Optionally keep the pill off screen until the cursor touches the top middle of the screen; alerts still come out.
 - **Live Audio Visualizer**: The equalizer bars follow the actual sound playing (WASAPI loopback, low/mid/high bands), falling back to a gentle animation when output is muted.
 - **Album-Art Accent**: The equalizer, progress bar and a soft glow under the notch take on the dominant color of the current album art.
 - **Continuous Title Marquee**: Long track titles smoothly scroll in a continuous loop without clipping.
@@ -46,7 +50,7 @@ The time (and date) on the idle island, and FLOAT's own icon. Plus, from 3.0: a 
 - **Timer & Stopwatch**: Type any duration into the big readout or tap a preset; it counts down live in the notch and chimes when done.
 - **File Shelf**: Drag files onto the notch to park them, then drag them out into any app later.
 - **Clipboard History**: Recent copied text and images, one click to copy again. In memory only; content apps mark as private (passwords) is never kept.
-- **Control Center**: Wi-Fi and Bluetooth toggles, a list of nearby Wi-Fi networks to join (with an inline password prompt), paired Bluetooth devices, volume and brightness sliders, battery and Focus status.
+- **Control Center**: Wi-Fi and Bluetooth toggles, a list of nearby Wi-Fi networks to join (with an inline password prompt), paired Bluetooth devices to connect or disconnect with one click, volume and brightness sliders, battery and Focus status.
 - **System Live Activities**: Volume and brightness HUDs for the hardware keys, charging and low-battery alerts, Bluetooth devices connecting, Focus turning on or off, and Mac-style green/orange dots while the camera or microphone is in use.
 - **Synced Lyrics (opt-in)**: The current lyric line under the playing track, from LRCLIB.
 - **Persistent User Preferences**: Local persistence for transparency, pill length, orb size, idle behavior, and privacy toggles.
@@ -272,7 +276,7 @@ FLOAT/
 
 ## 📦 Project Status
 
-**FLOAT v3.1.0** is the latest release: the time on the idle island and a new icon, on top of 3.0, which added a Settings window, data backups with export and import, What's new after updates and Copy diagnostics, on top of 2.3's Clipboard superpowers, mic mute, earbud battery, Quick Notes and commands in search, 2.2's Focus Sessions, the meeting countdown and Copy Text from Anything, and 2.1's search, island shape, downloads and calls, mouse and touch settings, and in-app updates (Settings › Updates). Install the MSIX for the full experience: launch at startup, instant notifications and Wi-Fi/Bluetooth toggles need the packaged app.
+**FLOAT v3.2.0** adds a Chrome extension for tabs, live streams and downloads, Gmail, Antigravity tasks, one-tap Bluetooth, an auto-hiding pill and a Setup Guide, on top of 3.1's time on the idle island and new icon, and 3.0, which added a Settings window, data backups with export and import, What's new after updates and Copy diagnostics, on top of 2.3's Clipboard superpowers, mic mute, earbud battery, Quick Notes and commands in search, 2.2's Focus Sessions, the meeting countdown and Copy Text from Anything, and 2.1's search, island shape, downloads and calls, mouse and touch settings, and in-app updates (Settings › Updates). Install the MSIX for the full experience: launch at startup, instant notifications and Wi-Fi/Bluetooth toggles need the packaged app.
 
 Glass needs Windows 11; on Windows 10 the island falls back to a solid tint.
 

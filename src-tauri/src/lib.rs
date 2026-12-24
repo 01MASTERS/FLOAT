@@ -8,9 +8,11 @@ macro_rules! dlog {
     };
 }
 
+mod agents;
 mod appicon;
 mod autostart;
 mod backdrop;
+mod bridge;
 mod brightness;
 mod btbattery;
 mod calendar;
@@ -20,6 +22,7 @@ mod datastore;
 mod diag;
 mod downloads;
 mod focus;
+mod gmail;
 mod hotkeys;
 mod lyrics;
 mod media;
@@ -68,6 +71,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             window::set_hit_regions,
             window::set_hide_in_fullscreen,
+            window::set_auto_hide_trigger,
             window::reset_window_position,
             window::get_island_attached,
             backdrop::set_backdrop,
@@ -129,6 +133,7 @@ pub fn run() {
             connectivity::wifi_networks,
             connectivity::wifi_connect,
             connectivity::bluetooth_devices,
+            connectivity::bluetooth_set_connected,
             clipboard::get_clipboard_history,
             clipboard::copy_clipboard_entry,
             clipboard::remove_clipboard_entry,
@@ -149,10 +154,23 @@ pub fn run() {
             media::media_next,
             media::media_prev,
             media::media_seek,
+            media::media_toggle_mute,
+            media::media_focus_source,
             media::get_multi_session_state,
             media::get_album_art,
             media::select_media_session,
+            bridge::get_bridge_info,
+            bridge::regenerate_bridge_token,
+            bridge::get_chrome_downloads,
+            bridge::get_antigravity_tasks,
+            bridge::dismiss_antigravity_task,
+            bridge::save_companion_files,
             focus::get_focus_presence,
+            gmail::gmail_get_status,
+            gmail::gmail_start_auth,
+            gmail::gmail_refresh,
+            gmail::gmail_disconnect,
+            notifications::notification_access,
             notifications::remove_notification,
             notifications::clear_all_notifications,
             notifications::open_notification_app,
@@ -164,6 +182,9 @@ pub fn run() {
             shelf::init(app);
             search::init();
             downloads::init(app);
+            bridge::init(app);
+            agents::init(app);
+            gmail::init(app);
             if let Err(e) = window::init(app) {
                 crate::elog!("Failed to init window: {}", e);
             }

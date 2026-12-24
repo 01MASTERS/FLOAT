@@ -108,10 +108,10 @@ export const FloatPill: React.FC<FloatPillProps> = ({
           <motion.div
             key={contentKey}
             className="float-pill-swap"
-            initial={{ opacity: 0, scale: 0.9, filter: "blur(8px)" }}
-            animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
-            exit={{ opacity: 0, scale: 0.9, filter: "blur(8px)" }}
-            transition={{ duration: 0.26, ease: [0.2, 0.8, 0.2, 1] }}
+            initial={{ opacity: 0, scale: 0.92, y: contentKey === "notification" ? 4 : 0, filter: "blur(8px)" }}
+            animate={{ opacity: 1, scale: 1, y: 0, filter: "blur(0px)" }}
+            exit={{ opacity: 0, scale: 0.9, y: contentKey === "notification" ? -6 : 0, filter: "blur(6px)" }}
+            transition={{ duration: 0.24, ease: [0.32, 0.72, 0, 1] }}
           >
         {dropCount ? (
           <DropZone count={dropCount} />

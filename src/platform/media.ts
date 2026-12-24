@@ -5,8 +5,14 @@ export interface MediaSession {
   title?: string;
   artist?: string;
   album?: string;
-  source?: string;           // e.g., "Spotify", "Chrome"
+  source?: string;           // e.g., "Spotify", "YouTube", "Instagram", "Chrome"
+  platform?: string;         // "youtube" | "instagram" | "twitch" | "spotify" | "web" | "native"
+  origin?: "gsmtc" | "extension";
+  tabId?: number;
+  pageUrl?: string;
   artKey?: string;           // Hash of the current album art; fetch via getAlbumArt
+  isMuted?: boolean;
+  liveEdge?: number;
   
   // Progress/position (in seconds)
   position?: number;
@@ -17,6 +23,7 @@ export interface MediaSession {
   canGoNext: boolean;
   canGoPrev: boolean;
   canSeek?: boolean;
+  canMute?: boolean;
   isLive?: boolean;
   lastUpdated?: number;
 }
@@ -35,5 +42,6 @@ export interface SessionPositionPayload {
   position?: number;
   duration?: number;
   isLive?: boolean;
+  liveEdge?: number;
 }
 

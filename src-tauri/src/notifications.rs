@@ -1015,6 +1015,14 @@ async fn setup_notification_listener(
     Ok(())
 }
 
+/// Whether Windows lets FLOAT read notifications (Settings > Privacy).
+#[tauri::command]
+pub fn notification_access() -> bool {
+    UserNotificationListener::Current()
+        .and_then(|l| l.GetAccessStatus())
+        .is_ok_and(|s| s == UserNotificationListenerAccessStatus::Allowed)
+}
+
 #[tauri::command]
 pub fn remove_notification(
     id: u32,

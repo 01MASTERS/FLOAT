@@ -2,7 +2,6 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: var(--s-1);
   min-height: 0;
   overflow-y: auto;
   margin-right: calc(var(--s-2) * -1);
@@ -15,11 +14,24 @@
   align-items: flex-start;
   gap: var(--s-3);
   flex-shrink: 0;
+  margin-bottom: var(--s-1);
   padding: var(--s-2) var(--s-3);
   border-radius: var(--r-tile);
   background: var(--fill-1);
   overflow: hidden;
+  box-sizing: border-box;
+  will-change: transform, opacity, height;
   transition: background 0.15s ease;
+}
+
+.notif-row:last-child {
+  margin-bottom: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notif-row {
+    transition: none !important;
+  }
 }
 
 .notif-row:hover {
@@ -97,4 +109,134 @@
 
 .notif-row:hover .notif-meta {
   opacity: 0;
+}
+
+.notifs-header {
+  gap: var(--s-2);
+}
+
+.notifs-seg {
+  margin-left: auto;
+  padding: 2px;
+}
+
+.notifs-seg button {
+  padding: 2px 9px;
+  font-size: var(--t-caption);
+}
+
+.notif-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
+}
+
+.notif-empty-cta {
+  gap: var(--s-2);
+  text-align: center;
+}
+
+.notif-click-row {
+  width: 100%;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  align-items: center;
+}
+
+.notif-click-row:hover .notif-meta {
+  opacity: 1;
+}
+
+.notif-badge-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  background: var(--fill-2);
+  color: var(--text-1);
+}
+
+.notif-badge-icon.gmail {
+  color: #ff6961;
+  background: rgba(255, 69, 58, 0.14);
+}
+
+.notif-badge-icon.download {
+  color: #0a84ff;
+  background: rgba(10, 132, 255, 0.16);
+}
+
+.notif-badge-icon.task-running {
+  color: #a78bfa;
+  background: rgba(167, 139, 250, 0.16);
+}
+
+.notif-badge-icon.task-done {
+  color: #30d158;
+  background: rgba(48, 209, 88, 0.16);
+}
+
+.notif-badge-icon.task-failed {
+  color: #ff453a;
+  background: rgba(255, 69, 58, 0.16);
+}
+
+.notif-ext {
+  flex-shrink: 0;
+  color: var(--text-3);
+}
+
+.notif-live-row {
+  align-items: center;
+}
+
+.notif-live-row:hover .notif-meta {
+  opacity: 1;
+}
+
+.notif-dismiss.always {
+  opacity: 1;
+  position: static;
+}
+
+.notif-progress-track {
+  height: 3px;
+  margin-top: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.notif-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.notif-progress-fill.download {
+  background: #0a84ff;
+}
+
+.notif-progress-fill.task {
+  background: #a78bfa;
+}
+
+.notif-spin {
+  animation: notif-spin 0.9s linear infinite;
+}
+
+@keyframes notif-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }

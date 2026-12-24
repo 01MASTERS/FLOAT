@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { MediaSession } from "../../platform/media";
 import { AppIcon } from "./AppIcon";
 import { AudioBars } from "./AudioBars";
+import { WorkIcon } from "./SplitBubble";
 import "./FloatOrb.css";
 
 export interface OrbNotificationState {
@@ -24,6 +25,8 @@ export interface OrbFocusState {
 interface FloatOrbProps {
   onClick?: () => void;
   media?: MediaSession | null;
+  /** A download or task in progress; shown instead of the music. */
+  work?: "chromeDownload" | "antigravityTask" | null;
   notification?: OrbNotificationState | null;
   focus?: OrbFocusState | null;
   isPreviewOpen?: boolean;
@@ -40,6 +43,7 @@ interface FloatOrbProps {
 export const FloatOrb: React.FC<FloatOrbProps> = ({
   onClick,
   media,
+  work,
   notification,
   focus,
   isPreviewOpen = false,
@@ -200,7 +204,18 @@ export const FloatOrb: React.FC<FloatOrbProps> = ({
         <div className="float-orb-content">
           <div className="float-orb-indicator-slot">
             <AnimatePresence mode="wait" initial={false}>
-              {isPlaying ? (
+              {work ? (
+                <motion.div
+                  key={work}
+                  initial={{ opacity: 0, scale: 0.8 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.8 }}
+                  transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                  style={{ display: "flex" }}
+                >
+                  <WorkIcon kind={work} />
+                </motion.div>
+              ) : isPlaying ? (
                 <motion.div
                   key="playing"
                   initial={{ opacity: 0, scale: 0.8 }}

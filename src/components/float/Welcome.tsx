@@ -1,17 +1,20 @@
 import React, { useEffect, useState } from "react";
 import {
+  Bluetooth,
   ClipboardList,
   Clock,
   HardDrive,
   LifeBuoy,
+  Mail,
   MousePointer2,
+  Play,
   ScanText,
   Search,
   Settings,
   Sparkles,
   Zap,
 } from "lucide-react";
-import { getHotkey, getPasteHotkey, getSearchHotkey, getTextHotkey } from "../../platform";
+import { getHotkey, getPasteHotkey, getSearchHotkey, getTextHotkey, openSettingsWindow } from "../../platform";
 import { version } from "../../../package.json";
 import "./Welcome.css";
 
@@ -24,6 +27,12 @@ type Tip = { Icon: React.ElementType; title: string; text: string };
 
 /** What's new, per feature release. Patch releases have no entry, so they don't show it. */
 const WHATS_NEW: Record<string, Tip[]> = {
+  "3.2": [
+    { Icon: Play, title: "Every tab, every player", text: "Switch sources or mute one. A Chrome extension adds tabs and live streams." },
+    { Icon: Mail, title: "Downloads, Gmail and tasks", text: "Chrome progress, unread mail one click away, and your AI agents' work." },
+    { Icon: Bluetooth, title: "Bluetooth in one tap", text: "Connect your earbuds in Controls and see their battery." },
+    { Icon: Sparkles, title: "Out of the way", text: "The pill can hide until you reach for it: Settings › Island." },
+  ],
   "3.1": [
     { Icon: Clock, title: "The time on the island", text: "Settings › Island › Show the time: the time, or the time and date taking turns." },
     { Icon: Sparkles, title: "A new icon", text: "FLOAT now has its own icon in the taskbar, Start and the tray." },
@@ -68,8 +77,8 @@ function markSeen() {
 }
 
 /** A one-time introduction: the gestures that aren't discoverable, or what changed in this release. */
-export const Welcome: React.FC<{ onDone: () => void }> = ({ onDone }) => {
-  const [mode] = useState(introToShow);
+export const Welcome: React.FC<{ onDone: () => void; forceMode?: "welcome" | "whats-new" }> = ({ onDone, forceMode }) => {
+  const [mode] = useState(() => forceMode ?? introToShow());
   const [hotkey, setHotkey] = useState<string | null>(null);
   const [searchHotkey, setSearchHotkey] = useState<string | null>(null);
   const [pasteHotkey, setPasteHotkey] = useState<string | null>(null);
@@ -83,7 +92,7 @@ export const Welcome: React.FC<{ onDone: () => void }> = ({ onDone }) => {
 
   const whatsNew = mode === "whats-new";
   const tips: Tip[] = whatsNew
-    ? WHATS_NEW[release]
+    ? (WHATS_NEW[release] ?? WHATS_NEW["3.2"])
     : [
         { Icon: MousePointer2, title: "Hover or tap to open", text: "Esc or a click outside closes it. Drag it down to float it anywhere." },
         {
@@ -109,6 +118,19 @@ export const Welcome: React.FC<{ onDone: () => void }> = ({ onDone }) => {
         {whatsNew && <Sparkles className="welcome-badge" size={15} strokeWidth={2} />}
         <span className="view-title">{whatsNew ? `What's new in FLOAT ${release}` : "Welcome to FLOAT"}</span>
         <span className="view-hint">{whatsNew ? "Thanks for updating" : hotkey ? `${hotkey} opens it from anywhere` : ""}</span>
+        <button
+          type="button"
+          className="chip"
+          onClick={(e) => {
+            e.stopPropagation();
+            markSeen();
+            openSettingsWindow("setup");
+            onDone();
+          }}
+          data-no-drag="true"
+        >
+          Setup Guide
+        </button>
         <button
           type="button"
           className="chip welcome-done"

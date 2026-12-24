@@ -38,6 +38,7 @@ export interface FloatSettings {
   rememberedRestingMode: RestingMode; // "orb" | "compact", default "compact"
   visualStyle: VisualStyle;      // "auto" | "glass" | "black", default "auto"
   hideInFullscreen: boolean;     // hide the island while a fullscreen app is focused, default true
+  autoHidePill: boolean;         // hide the pill off-screen until top-center hover, default false
   clipboardHistory: boolean;     // keep an in-memory clipboard history, default true
   syncedLyrics: boolean;         // fetch lyrics from LRCLIB (network, opt-in), default false
   openOnHover: boolean;          // hovering the notch opens the panel, default true
@@ -81,6 +82,7 @@ export const DEFAULT_FLOAT_SETTINGS: FloatSettings = {
   rememberedRestingMode: "compact",
   visualStyle: "auto",
   hideInFullscreen: true,
+  autoHidePill: false,
   clipboardHistory: true,
   syncedLyrics: false,
   openOnHover: true,
@@ -292,6 +294,7 @@ export function loadSettings(): FloatSettings {
       rememberedRestingMode,
       visualStyle,
       hideInFullscreen,
+      autoHidePill: bool(parsed.autoHidePill, DEFAULT_FLOAT_SETTINGS.autoHidePill),
       clipboardHistory,
       syncedLyrics,
       openOnHover,

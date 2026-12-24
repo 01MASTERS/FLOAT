@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.2.0
+
+- **Every source at once.** The media panel lists everything that's playing, switches between sources and mutes just one. An app that starts playing takes over from one that's paused.
+- **A companion extension for Chrome, Edge and Brave.** Each YouTube, Instagram or Twitch tab is its own source with the right title, artwork and progress. Live streams show LIVE, and pressing it jumps to the live edge. It only talks to FLOAT on your PC, using a private token.
+- **Chrome downloads.** File name, progress, speed and time left on the island, then a button to open the file.
+- **Gmail.** New unread mail shows up on the island and in Activity; a click opens that conversation. FLOAT can only read mail, and the sign-in is encrypted for your Windows account.
+- **Antigravity and Claude Code tasks.** FLOAT notices when an agent is working and says when it's done, with nothing to set up. Other builds can report their progress with a small script.
+- **Bluetooth in one tap.** Controls › Bluetooth connects and disconnects paired audio devices directly, with their type and battery level, and tells you when a device can't be reached.
+- **Auto-hide pill.** Settings › Island: the pill stays out of sight until the cursor touches the top middle of the screen. Alerts still come out.
+- **Setup Guide.** Settings › Setup Guide walks through permissions, the extension, Gmail and your AI agents, and shows what is connected.
+- **Weather without the wait.** The last weather shows at once and refreshes quietly when you're online.
+- **Calendar.** Redesigned to match the rest of the island.
+- **Fixes.** The Settings window was drawn smaller than its frame. Notifications fade out when dismissed. Desktop players that don't report a track's length are no longer marked LIVE. With the orb, alerts for downloads, volume and Bluetooth now open it. The island no longer ends up tiny and off-centre after something minimizes it.
+
 ## 3.1.0
 
 - **The time on the island.** Settings › Island › Show the time: when nothing is happening, the island shows the time on its left, or the time and the date taking turns. Off by default; music, timers and alerts take over as usual.

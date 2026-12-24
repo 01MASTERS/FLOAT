@@ -1,0 +1,678 @@
+//! Unified lightweight localhost bridge (`127.0.0.1:47823`) for:
+//! 1. FLOAT Companion Chrome Extension (multi-tab media, live streams, downloads)
+//! 2. Task and build status pushed by scripts (`POST /api/tasks/sync`);
+//!    Antigravity's and Claude Code's own tasks are detected by `agents.rs`
+//!
+//! Uses a blocking `std::net::TcpListener` with zero busy polling and a random
+//! per-install bearer token persisted in app config (`bridge.json`).
+
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, Manager};
+
+pub const BRIDGE_PORT: u16 = 47823;
+const MAX_REQUEST_BYTES: usize = 512 * 1024;
+const EXT_ACTIVE_WINDOW_MS: u64 = 35_000;
+
+#[derive(Clone, Serialize, Deserialize)]
+struct BridgeConfig {
+    port: u16,
+    token: String,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct BridgeCommand {
+    pub tab_id: i64,
+    pub action: String,
+    #[serde(default)]
+    pub position: Option<f64>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtMediaSession {
+    pub tab_id: i64,
+    #[serde(default)]
+    pub has_media: bool,
+    #[serde(default)]
+    pub is_playing: bool,
+    #[serde(default)]
+    pub is_muted: bool,
+    #[serde(default)]
+    pub is_live: bool,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub artist: String,
+    #[serde(default)]
+    pub platform: Option<String>,
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default)]
+    pub thumbnail_url: Option<String>,
+    #[serde(default)]
+    pub page_url: Option<String>,
+    #[serde(default)]
+    pub position: Option<f64>,
+    #[serde(default)]
+    pub duration: Option<f64>,
+    #[serde(default)]
+    pub live_edge: Option<f64>,
+    #[serde(default)]
+    pub can_seek: bool,
+    #[serde(default)]
+    pub can_mute: bool,
+    #[serde(default)]
+    pub can_play_pause: bool,
+    #[serde(default)]
+    pub can_go_next: bool,
+    #[serde(default)]
+    pub can_go_prev: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ChromeDownloadItem {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub received: u64,
+    #[serde(default)]
+    pub total: u64,
+    #[serde(default)]
+    pub speed_bps: u64,
+    #[serde(default)]
+    pub eta_sec: Option<u64>,
+    #[serde(default)]
+    pub state: String,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AntigravityTaskItem {
+    pub id: String,
+    pub title: String,
+    /// "running" | "done" | "failed" | "cancelled"
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub progress: Option<f32>,
+    #[serde(default)]
+    pub detail: Option<String>,
+    #[serde(default)]
+    pub updated_at: u64,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BridgeInfo {
+    pub port: u16,
+    pub token: String,
+    pub running: bool,
+    pub extension_connected: bool,
+    pub last_seen_ms: u64,
+    pub last_task_seen_ms: u64,
+    pub active_tab_count: usize,
+    /// The app is on this PC, so its tasks are picked up on their own.
+    pub antigravity_found: bool,
+    pub claude_found: bool,
+}
+
+pub struct BridgeState {
+    pub port: u16,
+    pub token: Mutex<String>,
+    pub running: AtomicBool,
+    pub last_ext_seen_ms: AtomicU64,
+    pub last_task_seen_ms: AtomicU64,
+    pub active_tab_count: AtomicU64,
+    pub commands: (Mutex<VecDeque<BridgeCommand>>, Condvar),
+    pub downloads: Mutex<Vec<ChromeDownloadItem>>,
+    pub tasks: Mutex<Vec<AntigravityTaskItem>>,
+}
+
+impl Default for BridgeState {
+    fn default() -> Self {
+        Self {
+            port: BRIDGE_PORT,
+            token: Mutex::new(String::new()),
+            running: AtomicBool::new(false),
+            last_ext_seen_ms: AtomicU64::new(0),
+            last_task_seen_ms: AtomicU64::new(0),
+            active_tab_count: AtomicU64::new(0),
+            commands: (Mutex::new(VecDeque::new()), Condvar::new()),
+            downloads: Mutex::new(Vec::new()),
+            tasks: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn generate_token() -> String {
+    use sha2::{Digest, Sha256};
+    // The system's random source is what makes this a secret; the clock and
+    // process id alone could be guessed.
+    let mut hasher = Sha256::new();
+    hasher.update(now_ms().to_le_bytes());
+    hasher.update(std::process::id().to_le_bytes());
+    // Mix stack/heap address entropy without adding a `rand` dependency.
+    let salt = Box::new(0u64);
+    hasher.update((&*salt as *const u64 as usize).to_le_bytes());
+    hasher.update(
+        std::time::Instant::now()
+            .elapsed()
+            .as_nanos()
+            .to_le_bytes(),
+    );
+    let mut extra = [0u8; 16];
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Security::Cryptography::CryptographicBuffer;
+        if let Ok(buf) = CryptographicBuffer::GenerateRandom(16) {
+            let mut arr = windows::core::Array::<u8>::new();
+            if CryptographicBuffer::CopyToByteArray(&buf, &mut arr).is_ok() {
+                let len = extra.len().min(arr.len());
+                extra[..len].copy_from_slice(&arr[..len]);
+            }
+        }
+    }
+    hasher.update(extra);
+    let digest = hasher.finalize();
+    digest[..16].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn config_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_config_dir().ok().map(|d| d.join("bridge.json"))
+}
+
+fn load_or_create_token(app: &AppHandle) -> String {
+    if let Some(path) = config_path(app) {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            if let Ok(cfg) = serde_json::from_str::<BridgeConfig>(&text) {
+                if cfg.token.len() >= 16 {
+                    return cfg.token;
+                }
+            }
+        }
+        let token = generate_token();
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(&BridgeConfig {
+            port: BRIDGE_PORT,
+            token: token.clone(),
+        }) {
+            let _ = std::fs::write(&path, json);
+        }
+        return token;
+    }
+    generate_token()
+}
+
+fn save_token(app: &AppHandle, token: &str) {
+    if let Some(path) = config_path(app) {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(&BridgeConfig {
+            port: BRIDGE_PORT,
+            token: token.to_string(),
+        }) {
+            let _ = std::fs::write(path, json);
+        }
+    }
+}
+
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    let (ab, bb) = (a.as_bytes(), b.as_bytes());
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in ab.iter().zip(bb.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+pub fn enqueue_command(app: &AppHandle, cmd: BridgeCommand) {
+    let state = app.state::<Arc<BridgeState>>();
+    let (lock, cv) = &state.commands;
+    if let Ok(mut q) = lock.lock() {
+        if q.len() > 32 {
+            q.pop_front();
+        }
+        q.push_back(cmd);
+        cv.notify_all();
+    };
+}
+
+fn drain_commands(state: &BridgeState) -> Vec<BridgeCommand> {
+    let (lock, _) = &state.commands;
+    lock.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default()
+}
+
+fn wait_commands(state: &BridgeState, timeout: Duration) -> Vec<BridgeCommand> {
+    let (lock, cv) = &state.commands;
+    let Ok(mut guard) = lock.lock() else {
+        return Vec::new();
+    };
+    if !guard.is_empty() {
+        return guard.drain(..).collect();
+    }
+    match cv.wait_timeout(guard, timeout) {
+        Ok((mut q, _)) => q.drain(..).collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+fn write_response(stream: &mut TcpStream, status: &str, body: &str, origin: Option<&str>) {
+    let allow_origin = match origin {
+        Some(o) if o.starts_with("chrome-extension://") => o,
+        _ => "null",
+    };
+    let resp = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: {allow_origin}\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, X-Float-Token\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.write_all(resp.as_bytes());
+    let _ = stream.flush();
+}
+
+fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, Vec<(String, String)>, Vec<u8>)> {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut buf = Vec::with_capacity(4096);
+    let mut tmp = [0u8; 4096];
+    let header_end;
+    loop {
+        let n = stream.read(&mut tmp).ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            header_end = pos;
+            break;
+        }
+        if buf.len() > 16 * 1024 {
+            return None;
+        }
+    }
+    let header_str = std::str::from_utf8(&buf[..header_end]).ok()?;
+    let mut lines = header_str.split("\r\n");
+    let req_line = lines.next()?;
+    let mut parts = req_line.split_whitespace();
+    let method = parts.next()?.to_string();
+    let path = parts.next()?.split('?').next().unwrap_or("/").to_string();
+
+    let mut headers = Vec::new();
+    let mut content_length = 0usize;
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            let kl = k.trim().to_ascii_lowercase();
+            let vt = v.trim().to_string();
+            if kl == "content-length" {
+                content_length = vt.parse().unwrap_or(0);
+            }
+            headers.push((kl, vt));
+        }
+    }
+    if content_length > MAX_REQUEST_BYTES {
+        return None;
+    }
+
+    let mut body = buf[header_end + 4..].to_vec();
+    while body.len() < content_length {
+        let n = stream.read(&mut tmp).ok()?;
+        if n == 0 {
+            break;
+        }
+        body.extend_from_slice(&tmp[..n]);
+        if body.len() > MAX_REQUEST_BYTES {
+            return None;
+        }
+    }
+    body.truncate(content_length);
+    Some((method, path, headers, body))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MediaSyncRequest {
+    #[serde(default)]
+    sessions: Vec<ExtMediaSession>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DownloadsSyncRequest {
+    #[serde(default)]
+    downloads: Option<Vec<ChromeDownloadItem>>,
+    #[serde(default)]
+    completed: Option<ChromeDownloadItem>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TasksSyncRequest {
+    #[serde(default)]
+    task: Option<AntigravityTaskItem>,
+    #[serde(default)]
+    tasks: Option<Vec<AntigravityTaskItem>>,
+}
+
+fn handle_client(mut stream: TcpStream, app: AppHandle, state: Arc<BridgeState>) {
+    let Some((method, path, headers, body)) = read_http_request(&mut stream) else {
+        return;
+    };
+    let origin = headers
+        .iter()
+        .find(|(k, _)| k == "origin")
+        .map(|(_, v)| v.as_str());
+
+    if method == "OPTIONS" {
+        write_response(&mut stream, "204 No Content", "", origin);
+        return;
+    }
+
+    if method == "GET" && path == "/api/health" {
+        let body = format!(
+            r#"{{"ok":true,"app":"float","version":"{}"}}"#,
+            env!("CARGO_PKG_VERSION")
+        );
+        write_response(&mut stream, "200 OK", &body, origin);
+        return;
+    }
+
+    // Require bearer token for all mutating/data endpoints.
+    let provided = headers
+        .iter()
+        .find(|(k, _)| k == "authorization")
+        .and_then(|(_, v)| v.strip_prefix("Bearer ").map(str::trim))
+        .or_else(|| {
+            headers
+                .iter()
+                .find(|(k, _)| k == "x-float-token")
+                .map(|(_, v)| v.trim())
+        });
+    let expected = state.token.lock().map(|t| t.clone()).unwrap_or_default();
+    if expected.is_empty() || !provided.is_some_and(|p| constant_time_eq(p, &expected)) {
+        write_response(&mut stream, "401 Unauthorized", r#"{"error":"unauthorized"}"#, origin);
+        return;
+    }
+
+    match (method.as_str(), path.as_str()) {
+        // The extension's popup checking its token.
+        ("GET", "/api/ping") => {
+            state.last_ext_seen_ms.store(now_ms(), Ordering::Relaxed);
+            write_response(&mut stream, "200 OK", r#"{"ok":true}"#, origin);
+        }
+        ("POST", "/api/media/sync") => {
+            let Ok(req) = serde_json::from_slice::<MediaSyncRequest>(&body) else {
+                write_response(&mut stream, "400 Bad Request", r#"{"error":"bad json"}"#, origin);
+                return;
+            };
+            state.last_ext_seen_ms.store(now_ms(), Ordering::Relaxed);
+            state.active_tab_count.store(req.sessions.len() as u64, Ordering::Relaxed);
+            crate::media::ingest_extension_sessions(&app, req.sessions);
+            let commands = drain_commands(&state);
+            let resp = serde_json::json!({ "ok": true, "commands": commands }).to_string();
+            write_response(&mut stream, "200 OK", &resp, origin);
+        }
+        ("GET", "/api/commands/wait") => {
+            state.last_ext_seen_ms.store(now_ms(), Ordering::Relaxed);
+            // Chrome closing drops this connection: that's how its tabs leave
+            // the island at once instead of lingering as ghosts.
+            let answered = Arc::new(AtomicBool::new(false));
+            if let Ok(mut peer) = stream.try_clone() {
+                let (answered, app) = (answered.clone(), app.clone());
+                let _ = peer.set_read_timeout(None);
+                let _ = std::thread::Builder::new().name("float-bridge-peer".into()).spawn(move || {
+                    let gone = !matches!(peer.read(&mut [0u8; 1]), Ok(n) if n > 0);
+                    if gone && !answered.load(Ordering::Acquire) {
+                        crate::media::ingest_extension_sessions(&app, Vec::new());
+                        // Free the waiting thread, so it can't take a command
+                        // meant for the next connection.
+                        app.state::<Arc<BridgeState>>().commands.1.notify_all();
+                    }
+                });
+            }
+            let commands = wait_commands(&state, Duration::from_secs(20));
+            answered.store(true, Ordering::Release);
+            let resp = serde_json::json!({ "commands": commands }).to_string();
+            write_response(&mut stream, "200 OK", &resp, origin);
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+        ("POST", "/api/downloads/sync") => {
+            let Ok(req) = serde_json::from_slice::<DownloadsSyncRequest>(&body) else {
+                write_response(&mut stream, "400 Bad Request", r#"{"error":"bad json"}"#, origin);
+                return;
+            };
+            state.last_ext_seen_ms.store(now_ms(), Ordering::Relaxed);
+            if let Some(list) = req.downloads {
+                if let Ok(mut dls) = state.downloads.lock() {
+                    *dls = list.clone();
+                }
+                let _ = app.emit("chrome-downloads-changed", list);
+            }
+            if let Some(done) = req.completed {
+                let _ = app.emit("chrome-download-completed", done);
+            }
+            write_response(&mut stream, "200 OK", r#"{"ok":true}"#, origin);
+        }
+        ("POST", "/api/tasks/sync") => {
+            let Ok(req) = serde_json::from_slice::<TasksSyncRequest>(&body) else {
+                write_response(&mut stream, "400 Bad Request", r#"{"error":"bad json"}"#, origin);
+                return;
+            };
+            state.last_task_seen_ms.store(now_ms(), Ordering::Relaxed);
+            if let Some(list) = req.tasks {
+                change_tasks(&app, |tasks| {
+                    // A script replaces its own tasks, not the detected ones.
+                    tasks.retain(|t| crate::agents::detected(&t.id));
+                    list.into_iter().for_each(|t| put_task(tasks, t));
+                });
+            } else if let Some(single) = req.task {
+                upsert_task(&app, single);
+            }
+            write_response(&mut stream, "200 OK", r#"{"ok":true}"#, origin);
+        }
+        _ => write_response(&mut stream, "404 Not Found", r#"{"error":"not found"}"#, origin),
+    }
+}
+
+fn put_task(tasks: &mut Vec<AntigravityTaskItem>, mut task: AntigravityTaskItem) {
+    if task.updated_at == 0 {
+        task.updated_at = now_ms();
+    }
+    let known = tasks.iter().position(|t| t.id == task.id);
+    match (known, task.status.as_str()) {
+        (Some(i), "cancelled") => drop(tasks.remove(i)),
+        (Some(i), _) => tasks[i] = task,
+        (None, "cancelled") => {}
+        (None, _) => tasks.insert(0, task),
+    }
+    // Running tasks first, and only a dozen in all.
+    tasks.sort_by_key(|t| t.status != "running");
+    tasks.truncate(12);
+}
+
+fn change_tasks(app: &AppHandle, change: impl FnOnce(&mut Vec<AntigravityTaskItem>)) {
+    let Some(state) = app.try_state::<Arc<BridgeState>>() else { return };
+    let list = {
+        let Ok(mut tasks) = state.tasks.lock() else { return };
+        change(&mut tasks);
+        tasks.clone()
+    };
+    let _ = app.emit("antigravity-tasks-changed", list);
+}
+
+pub fn upsert_task(app: &AppHandle, task: AntigravityTaskItem) {
+    change_tasks(app, |tasks| put_task(tasks, task));
+}
+
+pub fn remove_task(app: &AppHandle, id: &str) {
+    change_tasks(app, |tasks| tasks.retain(|t| t.id != id));
+}
+
+/// Chrome loads an unpacked extension from a folder that has to stay put, and
+/// an installed FLOAT has no such folder to point at. So the files travel in
+/// the program and are written out on request.
+const COMPANION: [(&str, &str); 7] = [
+    ("chrome-extension/manifest.json", include_str!("../../chrome-extension/manifest.json")),
+    ("chrome-extension/background.js", include_str!("../../chrome-extension/background.js")),
+    ("chrome-extension/content.js", include_str!("../../chrome-extension/content.js")),
+    ("chrome-extension/popup.html", include_str!("../../chrome-extension/popup.html")),
+    ("chrome-extension/popup.js", include_str!("../../chrome-extension/popup.js")),
+    ("chrome-extension/README.md", include_str!("../../chrome-extension/README.md")),
+    ("float-task.ps1", include_str!("../../scripts/float-task.ps1")),
+];
+
+/// Write the extension and the task script to Documents\FLOAT; returns that
+/// folder, and shows it in Explorer when `reveal` is set.
+#[tauri::command]
+pub fn save_companion_files(app: AppHandle, reveal: bool) -> Result<String, String> {
+    let dir = app.path().document_dir().map_err(|e| e.to_string())?.join("FLOAT");
+    std::fs::create_dir_all(dir.join("chrome-extension")).map_err(|e| e.to_string())?;
+    for (name, text) in COMPANION {
+        std::fs::write(dir.join(name), text).map_err(|e| format!("Couldn't write {name}: {e}"))?;
+    }
+    if reveal {
+        std::process::Command::new("explorer").arg(&dir).spawn().map_err(|e| e.to_string())?;
+    }
+    Ok(dir.to_string_lossy().into_owned())
+}
+
+pub fn init(app: &mut tauri::App) {
+    let handle = app.handle().clone();
+    let token = load_or_create_token(&handle);
+    let state = Arc::new(BridgeState {
+        token: Mutex::new(token),
+        ..Default::default()
+    });
+    app.manage(state.clone());
+
+    let listener = match TcpListener::bind(("127.0.0.1", BRIDGE_PORT)) {
+        Ok(l) => {
+            state.running.store(true, Ordering::Relaxed);
+            l
+        }
+        Err(e) => {
+            crate::elog!("[BRIDGE] failed to bind 127.0.0.1:{BRIDGE_PORT}: {e}");
+            return;
+        }
+    };
+
+    let _ = std::thread::Builder::new()
+        .name("float-bridge".into())
+        .spawn(move || {
+            for incoming in listener.incoming() {
+                if let Ok(stream) = incoming {
+                    let app_c = handle.clone();
+                    let state_c = state.clone();
+                    let _ = std::thread::Builder::new()
+                        .name("float-bridge-req".into())
+                        .spawn(move || handle_client(stream, app_c, state_c));
+                }
+            }
+        });
+}
+
+pub fn extension_recently_active(app: &AppHandle) -> bool {
+    let Some(state) = app.try_state::<Arc<BridgeState>>() else {
+        return false;
+    };
+    let seen = state.last_ext_seen_ms.load(Ordering::Relaxed);
+    seen > 0 && now_ms().saturating_sub(seen) < EXT_ACTIVE_WINDOW_MS
+}
+
+#[tauri::command]
+pub fn get_bridge_info(state: tauri::State<'_, Arc<BridgeState>>) -> BridgeInfo {
+    let last_seen_ms = state.last_ext_seen_ms.load(Ordering::Relaxed);
+    let last_task_seen_ms = state.last_task_seen_ms.load(Ordering::Relaxed);
+    let extension_connected = last_seen_ms > 0 && now_ms().saturating_sub(last_seen_ms) < 120_000;
+    BridgeInfo {
+        port: state.port,
+        token: state.token.lock().map(|t| t.clone()).unwrap_or_default(),
+        running: state.running.load(Ordering::Relaxed),
+        extension_connected,
+        last_seen_ms,
+        last_task_seen_ms,
+        active_tab_count: state.active_tab_count.load(Ordering::Relaxed) as usize,
+        antigravity_found: crate::agents::antigravity_installed(),
+        claude_found: crate::agents::claude_installed(),
+    }
+}
+
+#[tauri::command]
+pub fn regenerate_bridge_token(app: AppHandle, state: tauri::State<'_, Arc<BridgeState>>) -> String {
+    let next = generate_token();
+    if let Ok(mut t) = state.token.lock() {
+        *t = next.clone();
+    }
+    save_token(&app, &next);
+    next
+}
+
+#[tauri::command]
+pub fn get_chrome_downloads(state: tauri::State<'_, Arc<BridgeState>>) -> Vec<ChromeDownloadItem> {
+    state.downloads.lock().map(|d| d.clone()).unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn get_antigravity_tasks(state: tauri::State<'_, Arc<BridgeState>>) -> Vec<AntigravityTaskItem> {
+    state.tasks.lock().map(|t| t.clone()).unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn dismiss_antigravity_task(app: AppHandle, id: String) {
+    remove_task(&app, &id);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_running_tasks_first_and_drops_cancelled() {
+        let task = |id: &str, status: &str| AntigravityTaskItem {
+            id: id.into(),
+            title: id.into(),
+            status: status.into(),
+            ..Default::default()
+        };
+        let mut tasks = Vec::new();
+        put_task(&mut tasks, task("build", "running"));
+        for i in 0..15 {
+            put_task(&mut tasks, task(&format!("old{i}"), "done"));
+        }
+        assert_eq!(tasks.len(), 12);
+        assert_eq!(tasks[0].id, "build", "a running task is never pushed out");
+        put_task(&mut tasks, task("build", "cancelled"));
+        assert!(tasks.iter().all(|t| t.id != "build"));
+        put_task(&mut tasks, task("never-seen", "cancelled"));
+        assert!(tasks.iter().all(|t| t.id != "never-seen"));
+    }
+
+    #[test]
+    fn tokens_are_long_and_unique() {
+        let (a, b) = (generate_token(), generate_token());
+        assert_eq!(a.len(), 32);
+        assert_ne!(a, b);
+        assert!(constant_time_eq(&a, &a) && !constant_time_eq(&a, &b) && !constant_time_eq(&a, "x"));
+    }
+}

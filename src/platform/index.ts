@@ -102,6 +102,20 @@ export async function subscribeToIslandHover(
   });
 }
 
+/** Watch the click-through reveal strip at the top edge (for auto-hide). */
+export async function setAutoHideTrigger(enabled: boolean): Promise<void> {
+  try {
+    await invoke("set_auto_hide_trigger", { enabled });
+  } catch {
+    // Not in a Tauri context
+  }
+}
+
+/** Fires when the cursor reaches or leaves the reveal strip. */
+export async function subscribeToIslandPeek(callback: (atEdge: boolean) => void): Promise<UnlistenFn> {
+  return await listen<boolean>("island-peek", (e) => callback(e.payload));
+}
+
 /** Fires when the island window gains or loses keyboard focus. */
 export async function subscribeToWindowFocus(
   callback: (focused: boolean) => void
@@ -612,7 +626,10 @@ export async function wifiConnect(ssid: string, password?: string): Promise<Conn
 
 export interface BluetoothDeviceInfo {
   name: string;
+  address: string;
   connected: boolean;
+  deviceType: "headphones" | "speaker" | "keyboard" | "mouse" | "phone" | "controller" | "other";
+  battery: number | null;
 }
 
 export type SystemCommand = "lock" | "sleep" | "restart" | "shutdown" | "signout" | "dark" | "light" | "recyclebin" | "mic";
@@ -640,6 +657,19 @@ export async function getBluetoothDevices(): Promise<BluetoothDeviceInfo[]> {
   }
 }
 
+/** Connect or disconnect a paired Bluetooth device natively in-place. */
+export async function bluetoothSetConnected(
+  address: string,
+  name: string,
+  connect: boolean
+): Promise<BluetoothDeviceInfo[]> {
+  return await invoke<BluetoothDeviceInfo[]>("bluetooth_set_connected", {
+    address,
+    name,
+    connect,
+  });
+}
+
 export type SettingsPage =
   | "network-wifi"
   | "bluetooth"
@@ -647,8 +677,8 @@ export type SettingsPage =
   | "quiethours"
   | "batterysaver"
   | "notifications"
-  // Windows Bluetooth Quick Settings flyout (for connecting a paired device).
-  | "connect-devices";
+  // Which apps may read notifications.
+  | "privacy-notifications";
 
 export async function openSettingsPage(page: SettingsPage): Promise<void> {
   try {
@@ -1174,6 +1204,184 @@ export async function mediaSeek(position: number, sessionId?: string): Promise<v
   } catch (e) {
     console.error("[MEDIA UI ERROR] mediaSeek failed:", e);
   }
+}
+
+export async function mediaToggleMute(sessionId?: string): Promise<boolean | null> {
+  try {
+    return await invoke<boolean | null>("media_toggle_mute", { sessionId });
+  } catch (e) {
+    console.error("[MEDIA UI ERROR] mediaToggleMute failed:", e);
+    return null;
+  }
+}
+
+export async function mediaFocusSource(sessionId?: string): Promise<void> {
+  try {
+    await invoke("media_focus_source", { sessionId });
+  } catch {
+    // Not in a Tauri context
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Local Loopback Bridge (Chrome Extension + Antigravity Tasks)       */
+/* ------------------------------------------------------------------ */
+
+export interface BridgeInfo {
+  port: number;
+  token: string;
+  running: boolean;
+  extensionConnected: boolean;
+  lastSeenMs: number;
+  lastTaskSeenMs: number;
+  activeTabCount: number;
+  antigravityFound: boolean;
+  claudeFound: boolean;
+}
+
+export interface ChromeDownloadItem {
+  id: string;
+  name: string;
+  path: string;
+  received: number;
+  total: number;
+  speedBps: number;
+  etaSec: number | null;
+  state: "in_progress" | "paused" | "complete" | "interrupted";
+}
+
+export interface AntigravityTaskItem {
+  id: string;
+  title: string;
+  status: "running" | "done" | "failed" | "cancelled";
+  progress: number | null;
+  detail: string | null;
+  updatedAt: number;
+}
+
+export async function getBridgeInfo(): Promise<BridgeInfo | null> {
+  try {
+    return await invoke<BridgeInfo>("get_bridge_info");
+  } catch {
+    return null;
+  }
+}
+
+export async function regenerateBridgeToken(): Promise<string | null> {
+  try {
+    return await invoke<string>("regenerate_bridge_token");
+  } catch {
+    return null;
+  }
+}
+
+/** Write the Chrome extension and task script to Documents\\FLOAT; returns the folder. */
+export async function saveCompanionFiles(reveal: boolean): Promise<string> {
+  return await invoke<string>("save_companion_files", { reveal });
+}
+
+/** Whether Windows lets FLOAT read notifications; null when it can't be told. */
+export async function getNotificationAccess(): Promise<boolean | null> {
+  try {
+    return await invoke<boolean>("notification_access");
+  } catch {
+    return null;
+  }
+}
+
+export async function getChromeDownloads(): Promise<ChromeDownloadItem[]> {
+  try {
+    return await invoke<ChromeDownloadItem[]>("get_chrome_downloads");
+  } catch {
+    return [];
+  }
+}
+
+export async function subscribeToChromeDownloads(
+  callback: (items: ChromeDownloadItem[]) => void
+): Promise<UnlistenFn> {
+  return await listen<ChromeDownloadItem[]>("chrome-downloads-changed", (e) => callback(e.payload));
+}
+
+export async function subscribeToChromeDownloadCompleted(
+  callback: (item: ChromeDownloadItem) => void
+): Promise<UnlistenFn> {
+  return await listen<ChromeDownloadItem>("chrome-download-completed", (e) => callback(e.payload));
+}
+
+export async function getAntigravityTasks(): Promise<AntigravityTaskItem[]> {
+  try {
+    return await invoke<AntigravityTaskItem[]>("get_antigravity_tasks");
+  } catch {
+    return [];
+  }
+}
+
+export async function subscribeToAntigravityTasks(
+  callback: (tasks: AntigravityTaskItem[]) => void
+): Promise<UnlistenFn> {
+  return await listen<AntigravityTaskItem[]>("antigravity-tasks-changed", (e) => callback(e.payload));
+}
+
+export async function dismissAntigravityTask(id: string): Promise<void> {
+  try {
+    await invoke("dismiss_antigravity_task", { id });
+  } catch {
+    // Not in a Tauri context
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Gmail Unread Sync (Local OAuth 2.0 PKCE + DPAPI)                   */
+/* ------------------------------------------------------------------ */
+
+export interface GmailMessage {
+  id: string;
+  threadId: string;
+  subject: string;
+  from: string;
+  snippet: string;
+  date: string;
+  url: string;
+  internalDateMs: number;
+}
+
+export interface GmailStatus {
+  configured: boolean;
+  connected: boolean;
+  clientId: string;
+  email: string | null;
+  unreadCount: number;
+  lastSyncMs: number;
+  error: string | null;
+  messages: GmailMessage[];
+}
+
+export async function gmailGetStatus(): Promise<GmailStatus | null> {
+  try {
+    return await invoke<GmailStatus>("gmail_get_status");
+  } catch {
+    return null;
+  }
+}
+
+export async function gmailStartAuth(clientId: string, clientSecret?: string): Promise<GmailStatus> {
+  return await invoke<GmailStatus>("gmail_start_auth", {
+    clientId,
+    clientSecret: clientSecret || null,
+  });
+}
+
+export async function gmailRefresh(): Promise<GmailStatus> {
+  return await invoke<GmailStatus>("gmail_refresh");
+}
+
+export async function gmailDisconnect(): Promise<GmailStatus> {
+  return await invoke<GmailStatus>("gmail_disconnect");
+}
+
+export async function subscribeToGmail(callback: (status: GmailStatus) => void): Promise<UnlistenFn> {
+  return await listen<GmailStatus>("gmail-updated", (e) => callback(e.payload));
 }
 
 export async function openNotificationApp(appId?: string, appName?: string, launchArgs?: string): Promise<void> {

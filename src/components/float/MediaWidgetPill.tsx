@@ -18,7 +18,7 @@ export const MediaWidgetPill: React.FC<Props> = ({ media, sessionCount = 1, isPr
   const [playing, togglePlay] = usePlayPause(media);
   const fillRef = useRef<HTMLDivElement>(null);
 
-  const isLive = !!media.isLive || (media.hasMedia && (!media.duration || media.duration <= 0));
+  const isLive = !!media.isLive;
   const hasProgressBar = !isLive && (media.duration ?? 0) > 0;
 
   // Register preview progress bar element to central timeline manager
@@ -36,9 +36,14 @@ export const MediaWidgetPill: React.FC<Props> = ({ media, sessionCount = 1, isPr
 
   if (!media.hasMedia) return null;
 
-  const cleanSourceName = (src?: string) => {
+  const cleanSourceName = (src?: string, platform?: string) => {
+    if (platform === "youtube") return "YouTube";
+    if (platform === "instagram") return "Instagram";
+    if (platform === "twitch") return "Twitch";
     if (!src) return "Media";
     if (src.toLowerCase().includes("spotify")) return "Spotify";
+    if (src.toLowerCase().includes("youtube")) return "YouTube";
+    if (src.toLowerCase().includes("instagram")) return "Instagram";
     if (src.toLowerCase().includes("chrome")) return "Chrome";
     if (src.toLowerCase().includes("edge")) return "Edge";
     if (src.toLowerCase().includes("vlc")) return "VLC";
@@ -46,7 +51,7 @@ export const MediaWidgetPill: React.FC<Props> = ({ media, sessionCount = 1, isPr
     return src.split('.')[0] || "Media";
   };
 
-  const displayTitle = media.title || media.album || cleanSourceName(media.source);
+  const displayTitle = media.title || media.album || cleanSourceName(media.source, media.platform);
 
   // Stable track identity computation (session ID + normalized track metadata)
   const getTrackKey = (session: MediaSession | null | undefined): string => {

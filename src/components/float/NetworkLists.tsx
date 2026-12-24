@@ -1,13 +1,23 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  Bluetooth,
+  Gamepad2,
+  Headphones,
+  Keyboard,
+  Loader2,
+  Mouse,
+  Smartphone,
+  Speaker,
+} from "lucide-react";
+import {
   BluetoothDeviceInfo,
+  bluetoothSetConnected,
   ConnectivityState,
   getBluetoothDevices,
   getWifiNetworks,
   openSettingsPage,
   wifiConnect,
   WifiNetwork,
-  getBluetoothBattery,
 } from "../../platform";
 import "./NetworkLists.css";
 
@@ -183,22 +193,43 @@ export const WifiList: React.FC<{ onBack: () => void; onConnected: (s: Connectiv
   );
 };
 
-/** Paired Bluetooth devices. Connecting goes through Windows' own flyout. */
-/** "Connected · 80%" once the device reports its battery. */
-const DeviceBattery: React.FC<{ name: string }> = ({ name }) => {
-  const [battery, setBattery] = useState<number | null>(null);
-  useEffect(() => {
-    let live = true;
-    getBluetoothBattery(name).then((b) => live && setBattery(b));
-    return () => {
-      live = false;
-    };
-  }, [name]);
-  return <>{battery != null ? `Connected · ${battery}%` : "Connected"}</>;
+const BluetoothTypeIcon: React.FC<{ type?: string; connected: boolean }> = ({ type, connected }) => {
+  const cls = `nl-bt-icon ${connected ? "on" : ""}`;
+  switch (type) {
+    case "headphones":
+      return <Headphones size={14} strokeWidth={2.1} className={cls} />;
+    case "speaker":
+      return <Speaker size={14} strokeWidth={2.1} className={cls} />;
+    case "keyboard":
+      return <Keyboard size={14} strokeWidth={2.1} className={cls} />;
+    case "mouse":
+      return <Mouse size={14} strokeWidth={2.1} className={cls} />;
+    case "controller":
+      return <Gamepad2 size={14} strokeWidth={2.1} className={cls} />;
+    case "phone":
+      return <Smartphone size={14} strokeWidth={2.1} className={cls} />;
+    default:
+      return <Bluetooth size={14} strokeWidth={2.1} className={cls} />;
+  }
 };
 
+/** Paired Bluetooth devices with direct native connect/disconnect. */
 export const BluetoothList: React.FC<{ onBack: () => void; connected: string[] }> = ({ onBack, connected }) => {
   const [devices, setDevices] = useState<BluetoothDeviceInfo[] | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const load = useCallback(() => {
+    setRefreshing(true);
+    getBluetoothDevices()
+      .then((list) => {
+        setDevices(list);
+        setError(null);
+      })
+      .catch((e) => setError(String(e)))
+      .finally(() => setRefreshing(false));
+  }, []);
 
   // Refresh whenever the connected set changes.
   const connectedKey = connected.join("|");
@@ -210,47 +241,88 @@ export const BluetoothList: React.FC<{ onBack: () => void; connected: string[] }
     };
   }, [connectedKey]);
 
+  const toggleDevice = (d: BluetoothDeviceInfo) => {
+    const key = d.address || d.name;
+    if (busyKey) return;
+    setBusyKey(key);
+    setError(null);
+    bluetoothSetConnected(d.address, d.name, !d.connected)
+      .then((list) => setDevices(list))
+      .catch((e) => setError(String(e)))
+      .finally(() => setBusyKey(null));
+  };
+
   return (
     <div className="nl-view">
       <Header
         title="Bluetooth"
         onBack={onBack}
         right={
-          <button
-            type="button"
-            className="nl-action"
-            onClick={(e) => {
-              e.stopPropagation();
-              openSettingsPage("bluetooth");
-            }}
-            data-no-drag="true"
-          >
-            Pair new…
-          </button>
+          <span className="nl-right-group">
+            <button
+              type="button"
+              className="nl-action"
+              disabled={refreshing || busyKey !== null}
+              onClick={(e) => {
+                e.stopPropagation();
+                load();
+              }}
+              data-no-drag="true"
+            >
+              {refreshing ? "Refreshing…" : "Refresh"}
+            </button>
+            <button
+              type="button"
+              className="nl-action muted"
+              onClick={(e) => {
+                e.stopPropagation();
+                openSettingsPage("bluetooth");
+              }}
+              data-no-drag="true"
+            >
+              Pair…
+            </button>
+          </span>
         }
       />
+      {error && <div className="nl-error">{error}</div>}
       <div className="nl-list">
         {devices === null && <div className="nl-empty">Looking for devices…</div>}
         {devices?.length === 0 && <div className="nl-empty">No paired devices yet</div>}
-        {devices?.map((d) => (
-          <button
-            key={d.name}
-            type="button"
-            className={`nl-row ${d.connected ? "connected" : ""}`}
-            title={d.connected ? "Connected" : "Connect using the Windows Bluetooth flyout"}
-            onClick={(e) => {
-              e.stopPropagation();
-              if (!d.connected) openSettingsPage("connect-devices");
-            }}
-            data-no-drag="true"
-          >
-            <span className={`nl-dot ${d.connected ? "on" : ""}`} />
-            <span className="nl-name">{d.name}</span>
-            <span className="nl-state">{d.connected ? <DeviceBattery name={d.name} /> : "Connect…"}</span>
-          </button>
-        ))}
+        {devices?.map((d) => {
+          const key = d.address || d.name;
+          const isBusy = busyKey === key;
+          return (
+            <button
+              key={key}
+              type="button"
+              className={`nl-row nl-bt-row ${d.connected ? "connected" : ""}`}
+              disabled={busyKey !== null}
+              title={d.connected ? `Disconnect ${d.name}` : `Connect to ${d.name}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleDevice(d);
+              }}
+              data-no-drag="true"
+            >
+              <BluetoothTypeIcon type={d.deviceType} connected={d.connected} />
+              <span className="nl-name">{d.name}</span>
+              <span className="nl-state">
+                {isBusy ? (
+                  <span className="nl-busy">
+                    <Loader2 size={11} className="nl-spin" />
+                    {d.connected ? "Disconnecting…" : "Connecting…"}
+                  </span>
+                ) : d.connected ? (
+                  d.battery != null ? `Connected · ${d.battery}%` : "Connected"
+                ) : (
+                  "Connect"
+                )}
+              </span>
+            </button>
+          );
+        })}
       </div>
-      <div className="nl-footnote">Windows only lets its own Bluetooth flyout connect a paired device, so Connect… opens it.</div>
     </div>
   );
 };

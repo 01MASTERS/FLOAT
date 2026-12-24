@@ -49,7 +49,7 @@ pub fn open(app: &AppHandle, section: Option<&str>) {
     let url = format!("index.html?material={}#settings/{}", if mica { "mica" } else { "solid" }, section.unwrap_or(""));
     let mut builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(url.into()))
         .title("FLOAT Settings")
-        .inner_size(860.0, 580.0)
+        .inner_size(860.0, 620.0)
         .min_inner_size(720.0, 480.0)
         .center()
         .decorations(false)

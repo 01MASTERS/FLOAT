@@ -60,7 +60,17 @@ pub struct WindowState {
     moved_at: Mutex<Option<Instant>>,
     /// The island is flush with the top edge (notch) rather than floating.
     attached: AtomicBool,
+    /// Auto-hide is on: reaching or leaving the strip where the island comes
+    /// out emits `island-peek`. The strip never takes a click.
+    auto_hide_trigger: AtomicBool,
 }
+
+/// The reveal strip, in logical px from the middle of the window's top edge.
+/// At the screen's edge a few pixels do; an island floating mid-screen has no
+/// edge to push against, so there it's the area the island comes back to.
+const AUTO_HIDE_TRIGGER_WIDTH: f64 = 220.0;
+const AUTO_HIDE_TRIGGER_HEIGHT: f64 = 6.0;
+const AUTO_HIDE_FLOATING_HEIGHT: f64 = 44.0;
 
 #[derive(Clone, Serialize, Debug, PartialEq)]
 struct HoverPayload {
@@ -194,6 +204,12 @@ fn is_at_top(window: &tauri::WebviewWindow, pos: PhysicalPosition<i32>) -> bool 
 /// After a drag ends: attach to the top edge if dropped near it (snapping to
 /// center when close), otherwise float where dropped, kept fully on screen.
 fn settle_after_move(app: &AppHandle, window: &tauri::WebviewWindow) {
+    // Minimizing "moves" the window far off screen at a tiny size. That's no
+    // place to keep, and an island has nothing to be restored from.
+    if window.is_minimized().unwrap_or(false) {
+        let _ = window.unminimize();
+        return;
+    }
     let (Ok(mut pos), Ok(size), Ok(Some(monitor))) =
         (window.outer_position(), window.outer_size(), window.current_monitor())
     else {
@@ -279,6 +295,7 @@ fn monitor_loop(app: AppHandle, hwnd: isize) {
     let Some(window) = app.get_webview_window("main") else { return };
     let hwnd = HWND(hwnd);
     let mut inside = false;
+    let mut peeking = false;
     let mut system: Option<SystemState> = None;
     let mut hidden = false;
     let mut system_at: Option<Instant> = None;
@@ -292,6 +309,7 @@ fn monitor_loop(app: AppHandle, hwnd: isize) {
         let mut cursor = POINT::default();
         let mut rect = RECT::default();
         let mut near = false;
+        let mut in_trigger = false;
         let now_inside = unsafe {
             GetCursorPos(&mut cursor).as_bool() && GetWindowRect(hwnd, &mut rect).as_bool()
         } && {
@@ -300,10 +318,22 @@ fn monitor_loop(app: AppHandle, hwnd: isize) {
             let ly = (cursor.y - rect.top) as f64 / scale;
             let (w, h) = ((rect.right - rect.left) as f64 / scale, (rect.bottom - rect.top) as f64 / scale);
             near = lx >= -NEAR_MARGIN && lx <= w + NEAR_MARGIN && ly >= -NEAR_MARGIN && ly <= h + NEAR_MARGIN;
+            let trig_left = (w - AUTO_HIDE_TRIGGER_WIDTH) / 2.0;
+            let trig_height =
+                if state.attached.load(Ordering::Relaxed) { AUTO_HIDE_TRIGGER_HEIGHT } else { AUTO_HIDE_FLOATING_HEIGHT };
+            in_trigger = state.auto_hide_trigger.load(Ordering::Relaxed)
+                && ly >= -2.0
+                && ly <= trig_height
+                && lx >= trig_left
+                && lx <= trig_left + AUTO_HIDE_TRIGGER_WIDTH;
             state.regions.lock().unwrap().iter().any(|r| {
                 lx >= r.x && lx <= r.x + r.width && ly >= r.y && ly <= r.y + r.height
             })
         };
+        if in_trigger != peeking && !hidden {
+            peeking = in_trigger;
+            let _ = app.emit("island-peek", peeking);
+        }
         if now_inside != inside && !hidden {
             inside = now_inside;
             let _ = window.set_ignore_cursor_events(!inside);
@@ -390,6 +420,11 @@ pub fn set_hit_regions(regions: Vec<HitRect>, state: tauri::State<'_, WindowStat
 #[tauri::command]
 pub fn set_hide_in_fullscreen(enabled: bool, state: tauri::State<'_, WindowState>) {
     state.hide_in_fullscreen.store(enabled, Ordering::Relaxed);
+}
+
+#[tauri::command]
+pub fn set_auto_hide_trigger(enabled: bool, state: tauri::State<'_, WindowState>) {
+    state.auto_hide_trigger.store(enabled, Ordering::Relaxed);
 }
 
 #[tauri::command]

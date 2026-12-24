@@ -1,7 +1,8 @@
 import React, { useEffect, useLayoutEffect, useState, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { Volume2, VolumeX } from 'lucide-react';
 import { MediaSession, MultiSessionState } from '../../platform/media';
-import { mediaNext, mediaPrev, mediaSeek, selectMediaSession } from '../../platform';
+import { mediaFocusSource, mediaNext, mediaPrev, mediaSeek, mediaToggleMute, selectMediaSession } from '../../platform';
 import { mediaTimeline } from './mediaTimeline';
 import { useAlbumArt } from './useAlbumArt';
 import { PlayPauseIcon, usePlayPause } from './PlayPause';
@@ -31,7 +32,7 @@ export const MediaWidgetSurface: React.FC<Props> = ({ media, multiState, onSelec
   const isSeekingRef = useRef<boolean>(false);
   const seekPosRef = useRef<number | null>(null);
 
-  const isLive = !!media?.isLive || (!!media?.hasMedia && (!media.duration || media.duration <= 0));
+  const isLive = !!media?.isLive;
   const hasLiveElapsed = isLive && (media?.position ?? 0) > 0;
   const canSeek = (!isLive && (media?.duration ?? 0) > 0 && media?.canSeek !== false) || hasLiveElapsed;
 
@@ -157,9 +158,14 @@ export const MediaWidgetSurface: React.FC<Props> = ({ media, multiState, onSelec
   const [marqueeShift, setMarqueeShift] = useState(0);
   const [marqueeDuration, setMarqueeDuration] = useState(10);
 
-  const cleanSourceName = (src?: string) => {
+  const cleanSourceName = (src?: string, platform?: string) => {
+    if (platform === "youtube") return "YouTube";
+    if (platform === "instagram") return "Instagram";
+    if (platform === "twitch") return "Twitch";
     if (!src) return "Media";
     if (src.toLowerCase().includes("spotify")) return "Spotify";
+    if (src.toLowerCase().includes("youtube")) return "YouTube";
+    if (src.toLowerCase().includes("instagram")) return "Instagram";
     if (src.toLowerCase().includes("chrome")) return "Chrome";
     if (src.toLowerCase().includes("edge")) return "Edge";
     if (src.toLowerCase().includes("vlc")) return "VLC";
@@ -167,8 +173,8 @@ export const MediaWidgetSurface: React.FC<Props> = ({ media, multiState, onSelec
     return src.split('.')[0] || "Media";
   };
 
-  const displayTitle = media?.hasMedia ? (media.title || media.album || cleanSourceName(media.source)) : '';
-  const displayArtist = media?.hasMedia ? (media.artist || (media.title ? cleanSourceName(media.source) : undefined)) : undefined;
+  const displayTitle = media?.hasMedia ? (media.title || media.album || cleanSourceName(media.source, media.platform)) : '';
+  const displayArtist = media?.hasMedia ? (media.artist || (media.title ? cleanSourceName(media.source, media.platform) : undefined)) : undefined;
 
   const getTrackKey = (session: MediaSession | null | undefined): string => {
     if (!session || !session.hasMedia) return 'no-media';
@@ -241,7 +247,11 @@ export const MediaWidgetSurface: React.FC<Props> = ({ media, multiState, onSelec
       <div className="media-info-layout">
         <motion.div 
           layoutId="media-art" 
-          className="media-art-container"
+          className={`media-art-container ${media.origin === 'extension' ? 'clickable' : ''}`}
+          title={media.origin === 'extension' ? `Jump to ${cleanSourceName(media.source, media.platform)} tab` : undefined}
+          onClick={() => {
+            if (media.origin === 'extension') mediaFocusSource(media.id);
+          }}
         >
           <AnimatePresence mode="popLayout" initial={false}>
             <motion.div
@@ -347,7 +357,7 @@ export const MediaWidgetSurface: React.FC<Props> = ({ media, multiState, onSelec
                       title="Jump to live edge"
                       onClick={(e) => {
                         e.stopPropagation();
-                        const edge = mediaTimeline.getLiveMaxPosition();
+                        const edge = Math.max(media.liveEdge ?? 0, mediaTimeline.getLiveMaxPosition());
                         if (edge > 0) {
                           mediaTimeline.commitSeek(edge);
                           mediaSeek(edge, media.id);
@@ -385,7 +395,8 @@ export const MediaWidgetSurface: React.FC<Props> = ({ media, multiState, onSelec
                     </div>
                   </div>
                 </div>
-                <div className="media-time-labels">
+                {/* Some players never tell Windows how long a track is. */}
+                <div className="media-time-labels" style={{ visibility: media.duration ? undefined : 'hidden' }}>
                   <span ref={elapsedTimeLabelRef} />
                   <span>{formatTime(media.duration)}</span>
                 </div>
@@ -434,19 +445,36 @@ export const MediaWidgetSurface: React.FC<Props> = ({ media, multiState, onSelec
             >
               <svg viewBox="0 0 24 24" fill="currentColor" className="icon"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
             </button>
+            {media.canMute !== false && (
+              <button
+                type="button"
+                className={`media-btn mute ${media.isMuted ? 'is-muted' : ''}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  mediaToggleMute(media.id);
+                }}
+                aria-label={media.isMuted ? "Unmute source" : "Mute source"}
+                title={media.isMuted ? "Unmute" : "Mute"}
+                data-no-drag="true"
+              >
+                {media.isMuted ? <VolumeX size={16} strokeWidth={2.2} /> : <Volume2 size={16} strokeWidth={2.2} />}
+              </button>
+            )}
           </div>
 
           {allSessions.length > 1 && (
             <div className="session-switcher-bottom" data-no-drag="true">
               {allSessions.map((sess) => {
                 const isSelected = sess.id === media.id;
+                const label = cleanSourceName(sess.source, sess.platform);
                 return (
-                  <div
+                  <button
                     key={sess.id}
-                    className={`session-item-clean ${isSelected ? 'active' : ''}`}
+                    type="button"
+                    className={`session-item-clean ${isSelected ? 'active' : ''} ${sess.isPlaying ? 'playing' : ''}`}
+                    title={sess.title ? `${label}: ${sess.title}` : label}
                     onClick={(e) => {
                       e.stopPropagation();
-                      console.log("[SESSION SELECT] clicked dot id=" + sess.id);
                       if (onSelectSession) {
                         onSelectSession(sess.id);
                       } else {
@@ -456,8 +484,8 @@ export const MediaWidgetSurface: React.FC<Props> = ({ media, multiState, onSelec
                     data-no-drag="true"
                   >
                     <span className="session-dot-clean" />
-                    <span>{cleanSourceName(sess.source)}</span>
-                  </div>
+                    <span>{label}</span>
+                  </button>
                 );
               })}
             </div>

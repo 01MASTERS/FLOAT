@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Bell, Calendar, CircleCheck, CloudSun, House, Inbox, Search, SlidersHorizontal, Timer } from "lucide-react";
 import { MediaSession, MultiSessionState } from "../../platform/media";
-import { getPasteHotkey, getSearchHotkey, NotificationItem, openSettingsWindow } from "../../platform";
+import { AntigravityTaskItem, ChromeDownloadItem, getPasteHotkey, getSearchHotkey, GmailStatus, NotificationItem, openSettingsWindow } from "../../platform";
 import { HomeView } from "./HomeView";
 import { CalendarView } from "./CalendarView";
 import { TrayView } from "./TrayView";
@@ -26,6 +26,9 @@ interface FloatSurfaceProps {
   notifications?: NotificationItem[];
   onDismissNotification?: (id: number) => void;
   onClearAllNotifications?: () => void;
+  chromeDownloads?: ChromeDownloadItem[];
+  antigravityTasks?: AntigravityTaskItem[];
+  gmail?: GmailStatus | null;
   focusActive?: boolean;
   /** Switch to a tab from outside (the search hotkey); a new nonce re-applies it. */
   request?: SurfaceRequest | null;
@@ -36,6 +39,7 @@ export interface SurfaceRequest {
   tab: SurfaceTab;
   nonce: number;
   query?: string;
+  forceWhatsNew?: boolean;
 }
 
 export type SurfaceTab = "paste" | "search" | "home" | "calendar" | "tray" | "tasks" | "timer" | "weather" | "notifications" | "controls";
@@ -69,6 +73,9 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
   notifications = [],
   onDismissNotification = () => {},
   onClearAllNotifications = () => {},
+  chromeDownloads = [],
+  antigravityTasks = [],
+  gmail = null,
   focusActive = false,
   request = null,
   onTabChange,
@@ -76,6 +83,7 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
   const [activeTab, setActiveTab] = useState<SurfaceTab>(request?.tab ?? initialTab ?? "home");
   const [searchSeed, setSearchSeed] = useState(request?.query ?? "");
   const [welcome, setWelcome] = useState(() => shouldShowWelcome() && request?.tab !== "search" && request?.tab !== "paste");
+  const [welcomeMode, setWelcomeMode] = useState<"welcome" | "whats-new" | undefined>(undefined);
   const [searchHotkey, setSearchHotkey] = useState<string | null>(null);
   // Search opening a task or note in its tab.
   const [tasksOpen, setTasksOpen] = useState<{ mode: "tasks" | "notes"; noteId?: string } | null>(null);
@@ -94,6 +102,11 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
 
   useEffect(() => {
     if (!request) return;
+    if (request.forceWhatsNew) {
+      setWelcomeMode("whats-new");
+      setWelcome(true);
+      return;
+    }
     setWelcome(false);
     setSearchSeed(request.query ?? "");
     setActiveTab(request.tab);
@@ -136,13 +149,16 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
         title={label}
       >
         <Icon size={16} strokeWidth={2} />
-        {tab === "notifications" && notifications.length > 0 && <span className="float-nav-badge" />}
+        {tab === "notifications" &&
+          (notifications.length > 0 || chromeDownloads.length > 0 || antigravityTasks.some((t) => t.status === "running") || (gmail?.unreadCount ?? 0) > 0) && (
+            <span className="float-nav-badge" />
+          )}
       </button>
     );
   };
 
   const body = (() => {
-    if (welcome) return <Welcome onDone={() => setWelcome(false)} />;
+    if (welcome) return <Welcome forceMode={welcomeMode} onDone={() => { setWelcomeMode(undefined); setWelcome(false); }} />;
     switch (activeTab) {
       case "paste":
         return <PasteView onDone={onCollapse} onExit={onCollapse} hotkey={pasteHotkey} />;
@@ -194,6 +210,13 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
             notifications={notifications}
             onDismiss={onDismissNotification}
             onClearAll={onClearAllNotifications}
+            chromeDownloads={chromeDownloads}
+            antigravityTasks={antigravityTasks}
+            gmail={gmail}
+            onOpenSettings={(section) => {
+              openSettingsWindow(section);
+              onCollapse();
+            }}
           />
         );
       case "controls":

@@ -17,6 +17,9 @@ export const ActivityPriority = {
   meeting: 31,
   // A focus session outranks music and timers.
   session: 32,
+  // In progress for minutes: above music, below anything that just happened.
+  chromeDownload: 33,
+  antigravityTask: 34,
   calendarAlert: 75,
   // What came in while you focused.
   focusSummary: 114,
@@ -25,6 +28,7 @@ export const ActivityPriority = {
   // The meeting is about to start (or just has).
   meetingNow: 117,
   notification: 100,
+  gmail: 102,
   focus: 104,
   privacy: 105,
   bluetooth: 108,
@@ -33,6 +37,7 @@ export const ActivityPriority = {
   // A newer FLOAT is out.
   update: 111,
   download: 113,
+  antigravityDone: 112,
   timerDone: 115,
   // A ringing phone beats everything but your own adjustments.
   call: 118,
@@ -125,6 +130,39 @@ export interface DownloadActivity {
   path: string;
   /** Arrived with Nearby Share rather than a browser download. */
   nearby: boolean;
+}
+
+export interface ChromeDownloadActivity {
+  kind: "chromeDownload";
+  id: string;
+  priority: number;
+  name: string;
+  path: string;
+  received: number;
+  total: number;
+  speedBps: number;
+  etaSec: number | null;
+  state: "in_progress" | "paused" | "complete" | "interrupted";
+}
+
+export interface GmailActivity {
+  kind: "gmail";
+  id: string;
+  priority: number;
+  from: string;
+  subject: string;
+  url: string;
+}
+
+export interface AntigravityTaskActivity {
+  kind: "antigravityTask";
+  id: string;
+  priority: number;
+  taskId: string;
+  title: string;
+  status: "running" | "done" | "failed" | "cancelled";
+  progress: number | null;
+  detail: string | null;
 }
 
 export interface CallActivity {
@@ -235,6 +273,9 @@ export type Activity =
   | BluetoothActivity
   | ShelfActivity
   | DownloadActivity
+  | ChromeDownloadActivity
+  | GmailActivity
+  | AntigravityTaskActivity
   | CallActivity
   | BrightnessActivity;
 
@@ -247,13 +288,32 @@ export type StatusActivity =
   | BluetoothActivity
   | ShelfActivity
   | DownloadActivity
+  | ChromeDownloadActivity
+  | GmailActivity
+  | AntigravityTaskActivity
   | CallActivity
   | FocusSummaryActivity
   | TextCopiedActivity
   | MicActivity
   | BrightnessActivity;
 
-const STATUS_KINDS = new Set<string>(["battery", "privacy", "focus", "timerDone", "bluetooth", "shelf", "download", "call", "focusSummary", "textCopied", "mic", "brightness"]);
+const STATUS_KINDS = new Set<string>([
+  "battery",
+  "privacy",
+  "focus",
+  "timerDone",
+  "bluetooth",
+  "shelf",
+  "download",
+  "chromeDownload",
+  "gmail",
+  "antigravityTask",
+  "call",
+  "focusSummary",
+  "textCopied",
+  "mic",
+  "brightness",
+]);
 
 export const isStatusActivity = (a: Activity | null): a is StatusActivity => a !== null && STATUS_KINDS.has(a.kind);
 

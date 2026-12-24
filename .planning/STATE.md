@@ -1,16 +1,16 @@
 ---
 gsd_state_version: "1.0"
-current_phase: 3
+current_phase: 8
 status: completed
-last_updated: "2026-11-04T13:04:00.000Z"
-last_activity: 2026-11-04
-last_activity_desc: Quick task 261104-pks complete
+last_updated: "2026-12-23T19:23:00.000Z"
+last_activity: 2026-12-24
+last_activity_desc: FLOAT v3.2.0 (Phases 4-8) audited against the spec, gaps fixed, verified in the running app
 state_head: 692685c
 progress:
-  total_phases: 3
-  completed_phases: 3
-  total_plans: 6
-  completed_plans: 6
+  total_phases: 8
+  completed_phases: 8
+  total_plans: 11
+  completed_plans: 11
   percent: 100
 ---
 
@@ -42,6 +42,7 @@ Progress: [██████████] 100%
 | `261105-disambiguate-notification-senders` | Disambiguate notification senders, resolve protocol handlers, custom appLogoOverride, and Start Menu shortcuts | 2026-11-05 | Complete ✓ |
 | `261105-smart-battery-audio-device-mini-eq` | Smart battery alerts, audio device/Bluetooth connect pill, and mini equalizer in media notch | 2026-11-05 | Complete ✓ |
 | `261106-branch-merge-and-conflict-resolution` | Move local commits to branch, reset main to upstream v3.1.0, merge and resolve conflicts | 2026-11-06 | Complete ✓ |
+| `261225-claude-code-task-detection` | Show running Claude Code sessions like Antigravity tasks | 2026-12-25 | Complete ✓ |
 
 ## Performance Metrics
 
@@ -61,3 +62,13 @@ Progress: [██████████] 100%
 ## Blockers & Risks
 
 - None currently identified.
+
+## Accumulated Context
+
+### Roadmap Evolution
+
+- Phase 4 added: Settings UI Fix, Auto-Hide Pill, Weather Cache & Notification Animation
+- Phase 5 added: Native Direct Bluetooth Controls
+- Phase 6 added: Media Controls Overhaul & Companion Chrome Extension
+- Phase 7 added: Expanded Live Activities & Calendar UI Overhaul
+- Phase 8 added: Guided Setup Guide & Version Feature Log

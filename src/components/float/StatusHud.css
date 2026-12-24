@@ -249,6 +249,100 @@
   color: var(--float-text-secondary);
 }
 
+/* Live Chrome Downloads, Gmail, and Antigravity Task HUDs */
+.status-hud-click {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.status-hud-grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.status-hud-progress-col {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.status-hud-progress-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.status-hud-progress-top > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.35;
+}
+
+.status-hud-progress-top > .status-hud-sublabel {
+  max-width: 50%;
+}
+
+.status-hud-mini-track {
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.status-hud-mini-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.status-hud-mini-fill.download {
+  background: #0a84ff;
+}
+
+.status-hud-mini-fill.task {
+  background: #a78bfa;
+}
+
+.status-hud-icon.gmail {
+  color: #ff6961;
+}
+
+.status-hud-icon.task-run {
+  color: #a78bfa;
+}
+
+.status-hud-icon.task-done {
+  color: #30d158;
+}
+
+.status-hud-icon.task-failed {
+  color: #ff453a;
+}
+
+.status-hud-icon.spin {
+  /* Not endless: tasks run for hours, and turning costs up to half a CPU core. */
+  animation: status-spin 0.9s linear 6;
+}
+
+@keyframes status-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* Downloads and Nearby Share */
 .status-hud-icon.download {
   color: var(--tint);

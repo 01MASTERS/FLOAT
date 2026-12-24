@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Cake,
@@ -28,14 +28,17 @@ export interface CalendarViewProps {
   onOpenSettings: () => void;
 }
 
+type CalendarFilter = "all" | "meetings" | "birthdays" | "tasks";
+
 export const CalendarView: React.FC<CalendarViewProps> = ({
   onOpenTasks,
   onOpenSettings,
 }) => {
   const { events, isLoading, hasFeedsConfigured } = useCalendarStore();
+  const [filter, setFilter] = useState<CalendarFilter>("all");
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  // 15-second clock tick to update relative time badges in real-time
+  // 15-second clock tick to keep relative status badges fresh
   useEffect(() => {
     const timer = setInterval(() => {
       setNowMs(Date.now());
@@ -43,44 +46,110 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     return () => clearInterval(timer);
   }, []);
 
-  const dayGroups: CalendarDayGroup[] = groupEventsByDate(events, nowMs);
+  const filteredEvents = useMemo(() => {
+    if (filter === "all") return events;
+    return events.filter((ev) => {
+      if (filter === "birthdays") return ev.kind === "birthday";
+      if (filter === "tasks") return ev.kind === "task";
+      return ev.kind !== "birthday" && ev.kind !== "task";
+    });
+  }, [events, filter]);
+
+  // Which calendar an event is from only matters with several.
+  const showFeed = new Set(filteredEvents.map((e) => e.feedLabel).filter(Boolean)).size > 1;
+  const dayGroups: CalendarDayGroup[] = useMemo(
+    () => groupEventsByDate(filteredEvents, nowMs),
+    [filteredEvents, nowMs]
+  );
+
+  const counts = useMemo(() => {
+    let birthdays = 0;
+    let tasks = 0;
+    for (const ev of events) {
+      if (ev.kind === "birthday") birthdays++;
+      else if (ev.kind === "task") tasks++;
+    }
+    return { total: events.length, birthdays, tasks };
+  }, [events]);
 
   const handleRefresh = (e: React.MouseEvent) => {
     e.stopPropagation();
     forceRefreshCalendar();
   };
 
-  const summaryHint =
-    events.length === 0
-      ? ""
-      : `${events.length} upcoming ${events.length === 1 ? "event" : "events"}`;
-
   return (
     <div className="view calendar-view">
-      <div className="view-header">
+      <div className="view-header calendar-header">
         <span className="view-title">Calendar</span>
-        <span className="view-hint">{summaryHint}</span>
+        {events.length > 0 && (
+          <div className="segmented calendar-filter" role="tablist" aria-label="Filter calendar">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filter === "all"}
+              className={filter === "all" ? "active" : ""}
+              onClick={() => setFilter("all")}
+              data-no-drag="true"
+            >
+              All
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filter === "meetings"}
+              className={filter === "meetings" ? "active" : ""}
+              onClick={() => setFilter("meetings")}
+              data-no-drag="true"
+            >
+              Events
+            </button>
+            {counts.birthdays > 0 && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filter === "birthdays"}
+                className={filter === "birthdays" ? "active" : ""}
+                onClick={() => setFilter("birthdays")}
+                data-no-drag="true"
+              >
+                Birthdays
+              </button>
+            )}
+            {counts.tasks > 0 && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filter === "tasks"}
+                className={filter === "tasks" ? "active" : ""}
+                onClick={() => setFilter("tasks")}
+                data-no-drag="true"
+              >
+                Tasks
+              </button>
+            )}
+          </div>
+        )}
         <button
           type="button"
-          className={`view-action calendar-refresh-btn ${isLoading ? "loading" : ""}`}
+          className={`calendar-refresh-btn ${isLoading ? "loading" : ""}`}
           onClick={handleRefresh}
           disabled={isLoading}
           data-no-drag="true"
           aria-label="Refresh calendar feeds"
-          title="Refresh calendar feeds"
+          title="Refresh calendar"
         >
-          <RefreshCw size={13} className={isLoading ? "spin" : ""} />
+          <RefreshCw size={12.5} strokeWidth={2.2} className={isLoading ? "spin" : ""} />
         </button>
       </div>
 
       {!hasFeedsConfigured ? (
         <div className="view-empty calendar-empty-welcome">
           <div className="calendar-empty-icon">
-            <Calendar size={28} strokeWidth={1.5} />
+            <Calendar size={24} strokeWidth={1.6} />
           </div>
-          <div className="calendar-empty-title">No Calendars Connected</div>
+          <div className="calendar-empty-title">No calendars connected</div>
           <div className="calendar-empty-desc">
-            Connect your Google Calendar, Outlook, or iCloud private ICS link in Settings to see your schedule here.
+            Add your Google Calendar, Outlook, or iCloud private ICS link in Settings to see events here.
           </div>
           <button
             type="button"
@@ -91,49 +160,50 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             }}
             data-no-drag="true"
           >
-            + Configure in Settings
+            Open Settings
           </button>
         </div>
-      ) : events.length === 0 ? (
+      ) : filteredEvents.length === 0 ? (
         <div className="view-empty calendar-empty-schedule">
           <div className="calendar-empty-icon">
-            <CalendarDays size={28} strokeWidth={1.5} />
+            <CalendarDays size={24} strokeWidth={1.6} />
           </div>
-          <div className="calendar-empty-title">No upcoming events</div>
-          <div className="calendar-empty-desc">Clear schedule for the next 30 days</div>
+          <div className="calendar-empty-title">
+            {filter === "all" ? "Clear schedule" : `No ${filter} upcoming`}
+          </div>
+          <div className="calendar-empty-desc">
+            {filter === "all"
+              ? "Nothing scheduled in the next 30 days."
+              : "Try switching back to All to see everything."}
+          </div>
         </div>
       ) : (
         <div className="calendar-agenda-stream" data-no-drag="true">
           <AnimatePresence initial={false}>
-            {dayGroups.map((group) => (
-              <div key={group.id} className="calendar-day-section">
-                <div className="calendar-date-header">
-                  <span>{group.title}</span>
-                </div>
+            {dayGroups.map((group) => {
+              const items = [...group.allDayEvents, ...group.timedEvents];
+              return (
+                <section key={group.id} className="calendar-day-section">
+                  <div className="calendar-date-header">
+                    <span className={group.diffDays <= 0 ? "today" : ""}>{group.title}</span>
+                    <span className="calendar-day-count">{items.length}</span>
+                  </div>
 
-                <div className="calendar-day-items">
-                  {/* Pinned All-Day Events & Birthdays */}
-                  {group.allDayEvents.map((event, idx) => (
-                    <CalendarEventRow
-                      key={`${event.start}-${event.title}-${idx}`}
-                      event={event}
-                      nowMs={nowMs}
-                      onOpenTasks={onOpenTasks}
-                    />
-                  ))}
-
-                  {/* Timed Events */}
-                  {group.timedEvents.map((event, idx) => (
-                    <CalendarEventRow
-                      key={`${event.start}-${event.title}-${idx}`}
-                      event={event}
-                      nowMs={nowMs}
-                      onOpenTasks={onOpenTasks}
-                    />
-                  ))}
-                </div>
-              </div>
-            ))}
+                  <div className="calendar-day-items">
+                    {items.map((event, idx) => (
+                      <CalendarEventRow
+                        key={`${event.kind}-${event.start}-${event.title}-${idx}`}
+                        event={event}
+                        nowMs={nowMs}
+                        today={group.diffDays <= 0}
+                        showFeed={showFeed}
+                        onOpenTasks={onOpenTasks}
+                      />
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
           </AnimatePresence>
         </div>
       )}
@@ -144,12 +214,16 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 interface CalendarEventRowProps {
   event: CalendarEvent;
   nowMs: number;
+  today: boolean;
+  showFeed: boolean;
   onOpenTasks: () => void;
 }
 
 const CalendarEventRow: React.FC<CalendarEventRowProps> = ({
   event,
   nowMs,
+  today,
+  showFeed,
   onOpenTasks,
 }) => {
   const isTask = event.kind === "task";
@@ -158,7 +232,9 @@ const CalendarEventRow: React.FC<CalendarEventRowProps> = ({
   const isOngoing = !event.allDay && event.start <= nowMs && event.end > nowMs;
   const link = extractMeetingLink(event);
 
-  const accentColor = event.feedColor || "var(--tint)";
+  const accentColor =
+    event.feedColor ||
+    (isBirthday ? "var(--orange)" : isTask ? "var(--focus)" : "var(--tint)");
 
   const handleOpenEvent = (e?: React.MouseEvent | React.KeyboardEvent) => {
     e?.stopPropagation();
@@ -169,66 +245,49 @@ const CalendarEventRow: React.FC<CalendarEventRowProps> = ({
     openBrowserUrl(getEventOpenUrl(event));
   };
 
-  const handleRowKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      handleOpenEvent(e);
-    }
-  };
-
   return (
     <motion.div
-      layout
-      initial={{ opacity: 0, y: -4 }}
+      layout="position"
+      initial={{ opacity: 0, y: 4 }}
       animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, scale: 0.96 }}
-      transition={{ type: "spring", stiffness: 520, damping: 38 }}
-      className={`calendar-event-row ${isTask ? "is-task" : ""} ${isOngoing ? "is-ongoing" : ""}`}
+      exit={{ opacity: 0, scale: 0.97 }}
+      transition={{ duration: 0.18, ease: [0.32, 0.72, 0, 1] }}
+      className={`calendar-event-row ${isTask ? "is-task" : ""} ${isBirthday ? "is-birthday" : ""} ${isOngoing ? "is-ongoing" : ""}`}
       onClick={handleOpenEvent}
-      onKeyDown={handleRowKeyDown}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          handleOpenEvent(e);
+        }
+      }}
       role="button"
       tabIndex={0}
       data-no-drag="true"
       title={
         isTask && !event.eventUrl
-          ? `${event.title} (Click to open Tasks)`
-          : `${event.title} (Click to open in Google Calendar)`
+          ? `${event.title} (Open Tasks)`
+          : `${event.title} (Open in Google Calendar)`
       }
     >
-      {/* 3px feed color accent stripe */}
-      <span
-        className="calendar-row-stripe"
-        style={{ backgroundColor: accentColor }}
-      />
+      <span className="calendar-row-stripe" style={{ backgroundColor: accentColor }} />
 
-      {/* Category icon */}
-      <span className="calendar-kind-icon">
+      <span className="calendar-kind-icon" style={{ color: accentColor }}>
         {isBirthday ? (
-          <Cake size={13} strokeWidth={2.2} className="birthday" />
+          <Cake size={13} strokeWidth={2.2} />
         ) : isTask ? (
-          <CheckCircle2 size={13} strokeWidth={2.2} className="task" />
+          <CheckCircle2 size={13} strokeWidth={2.2} />
         ) : isAllDay ? (
-          <CalendarDays size={13} strokeWidth={2.2} className="all-day" />
+          <CalendarDays size={13} strokeWidth={2.2} />
         ) : (
-          <Calendar size={13} strokeWidth={2.2} className="meeting" />
+          <Calendar size={13} strokeWidth={2.2} />
         )}
       </span>
 
-      {/* 6px feed color dot */}
-      <span
-        className="calendar-feed-dot"
-        style={{ backgroundColor: accentColor }}
-      />
+      <div className="calendar-event-main">
+        <span className="calendar-event-title">{event.title}</span>
+        {showFeed && event.feedLabel && <span className="calendar-feed-label">{event.feedLabel}</span>}
+      </div>
 
-      {/* Event Title */}
-      <span className="calendar-event-title">{event.title}</span>
-
-      {/* Feed Label Tag (if available) */}
-      {event.feedLabel && (
-        <span className="calendar-feed-label">{event.feedLabel}</span>
-      )}
-
-      {/* Clickable Meeting / Location Pill */}
       {link && (
         <button
           type="button"
@@ -241,24 +300,26 @@ const CalendarEventRow: React.FC<CalendarEventRowProps> = ({
           title={`Open ${link.label}`}
         >
           {link.type === "meet" || link.type === "zoom" || link.type === "teams" ? (
-            <Video size={10} strokeWidth={2.5} />
+            <Video size={10} strokeWidth={2.4} />
           ) : link.type === "map" ? (
-            <MapPin size={10} strokeWidth={2.5} />
+            <MapPin size={10} strokeWidth={2.4} />
           ) : (
-            <ExternalLink size={10} strokeWidth={2.5} />
+            <ExternalLink size={10} strokeWidth={2.4} />
           )}
           <span>{link.label}</span>
         </button>
       )}
 
-      {/* Dual time representation: Range + Relative status badge */}
       <div className="calendar-time-group">
         <span className="calendar-time-range">{formatEventTimeRange(event)}</span>
-        <span
-          className={`calendar-relative-badge ${isOngoing ? "ongoing" : isAllDay ? "all-day" : ""}`}
-        >
-          {formatRelativeStatus(event, nowMs)}
-        </span>
+        {/* On other days it would only repeat the day's heading. */}
+        {today && (
+          <span
+            className={`calendar-relative-badge ${isOngoing ? "ongoing" : isBirthday ? "birthday" : isAllDay ? "all-day" : ""}`}
+          >
+            {formatRelativeStatus(event, nowMs)}
+          </span>
+        )}
       </div>
     </motion.div>
   );

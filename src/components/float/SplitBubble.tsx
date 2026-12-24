@@ -5,7 +5,7 @@ import { useAlbumArt } from "./useAlbumArt";
 import { AudioBars } from "./AudioBars";
 import { TimerIcon } from "./Timer";
 import { FocusRing } from "./Focus";
-import { CalendarClock } from "lucide-react";
+import { ArrowDownToLine, CalendarClock, Loader2 } from "lucide-react";
 import "./SplitBubble.css";
 
 interface SplitBubbleProps {
@@ -43,12 +43,22 @@ export const SplitBubble: React.FC<SplitBubbleProps> = ({ activity, size, gap, d
         <FocusRing state={activity.state} size={22} stroke={2.5} />
       ) : activity.kind === "meeting" ? (
         <CalendarClock size={16} strokeWidth={2.2} color="var(--red)" />
+      ) : activity.kind === "chromeDownload" || activity.kind === "antigravityTask" ? (
+        <WorkIcon kind={activity.kind} />
       ) : (
         <span className="split-bubble-dot" />
       )}
     </motion.button>
   );
 };
+
+/** A download or task in progress, as small as it gets. */
+export const WorkIcon: React.FC<{ kind: "chromeDownload" | "antigravityTask" }> = ({ kind }) =>
+  kind === "chromeDownload" ? (
+    <ArrowDownToLine size={16} strokeWidth={2.2} color="var(--tint)" />
+  ) : (
+    <Loader2 className="status-hud-icon task-run spin" size={16} strokeWidth={2.4} />
+  );
 
 const MediaMinimal: React.FC<{ activity: Extract<Activity, { kind: "media" }> }> = ({ activity }) => {
   const art = useAlbumArt(activity.session);

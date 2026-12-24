@@ -1,10 +1,10 @@
 import React from "react";
-import { BatteryActivity, DownloadActivity, StatusActivity } from "../../activities/types";
+import { AntigravityTaskActivity, BatteryActivity, ChromeDownloadActivity, DownloadActivity, GmailActivity, StatusActivity } from "../../activities/types";
 import { TimerIcon } from "./Timer";
 import { TrayIcon } from "./Shelf";
 import { formatTimer } from "../../activities/timerStore";
-import { ArrowDownToLine, BellDot, Bluetooth, Headphones, Mic, MicOff, ScanText, FolderOpen, Moon, Phone, Share2, Speaker, Sun, Zap } from "lucide-react";
-import { openDownload } from "../../platform";
+import { AlertCircle, ArrowDownToLine, BellDot, Bluetooth, CheckCircle2, FolderOpen, Headphones, Loader2, Mail, Mic, MicOff, Moon, Phone, ScanText, Share2, Speaker, Sun, Zap } from "lucide-react";
+import { openBrowserUrl, openDownload } from "../../platform";
 import { AppIcon } from "./AppIcon";
 import "./StatusHud.css";
 
@@ -101,6 +101,12 @@ export const StatusHud: React.FC<{ activity: StatusActivity }> = ({ activity }) 
     }
     case "download":
       return <DownloadHud activity={activity} />;
+    case "chromeDownload":
+      return <ChromeDownloadHud activity={activity} />;
+    case "gmail":
+      return <GmailHud activity={activity} />;
+    case "antigravityTask":
+      return <AntigravityTaskHud activity={activity} />;
     case "mic":
       return (
         <div className="status-hud">
@@ -158,6 +164,109 @@ export const StatusHud: React.FC<{ activity: StatusActivity }> = ({ activity }) 
         </div>
       );
   }
+};
+
+function formatBytesSpeed(bps: number): string {
+  if (bps >= 1024 * 1024) return `${(bps / (1024 * 1024)).toFixed(1)} MB/s`;
+  if (bps >= 1024) return `${Math.round(bps / 1024)} KB/s`;
+  return bps > 0 ? `${bps} B/s` : "";
+}
+
+function formatEta(sec: number | null): string {
+  if (!sec || sec <= 0) return "";
+  if (sec < 60) return `${sec}s`;
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}m ${s}s`;
+}
+
+const ChromeDownloadHud: React.FC<{ activity: ChromeDownloadActivity }> = ({ activity }) => {
+  const pct = activity.total > 0 ? Math.min(100, Math.round((activity.received / activity.total) * 100)) : 0;
+  const speed = formatBytesSpeed(activity.speedBps);
+  const eta = formatEta(activity.etaSec);
+  const done = activity.state === "complete";
+  const failed = activity.state === "interrupted";
+  const sub = done
+    ? "Complete"
+    : failed
+    ? "Interrupted"
+    : [activity.total > 0 ? `${pct}%` : null, speed || null, eta || null].filter(Boolean).join(" · ");
+
+  return (
+    <div className="status-hud live-progress-hud">
+      {done ? (
+        <CheckCircle2 className="status-hud-icon task-done" strokeWidth={2.2} />
+      ) : failed ? (
+        <AlertCircle className="status-hud-icon task-failed" strokeWidth={2.2} />
+      ) : (
+        <ArrowDownToLine className="status-hud-icon download" strokeWidth={2.2} />
+      )}
+      <div className="status-hud-progress-col">
+        <div className="status-hud-progress-top">
+          <span className="status-hud-label status-hud-file" title={activity.name}>
+            {activity.name}
+          </span>
+          <span className="status-hud-sublabel">{sub || (activity.state === "paused" ? "Paused" : "Downloading…")}</span>
+        </div>
+        {!done && !failed && (
+          <div className="status-hud-mini-track">
+            <span className="status-hud-mini-fill download" style={{ width: `${Math.max(4, pct)}%` }} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const GmailHud: React.FC<{ activity: GmailActivity }> = ({ activity }) => (
+  <button
+    type="button"
+    className="status-hud status-hud-click"
+    onClick={(e) => {
+      e.stopPropagation();
+      openBrowserUrl(activity.url);
+    }}
+    data-no-drag="true"
+    title={`Open email: ${activity.subject}`}
+  >
+    <Mail className="status-hud-icon gmail" strokeWidth={2.2} />
+    <div className="status-hud-text-col status-hud-grow">
+      <span className="status-hud-label status-hud-file">{activity.subject}</span>
+      <span className="status-hud-sublabel">{activity.from}</span>
+    </div>
+  </button>
+);
+
+const AntigravityTaskHud: React.FC<{ activity: AntigravityTaskActivity }> = ({ activity }) => {
+  const pct = activity.progress != null ? Math.round(Math.min(1, Math.max(0, activity.progress)) * 100) : null;
+  const done = activity.status === "done";
+  const failed = activity.status === "failed";
+  return (
+    <div className="status-hud live-progress-hud">
+      {done ? (
+        <CheckCircle2 className="status-hud-icon task-done" strokeWidth={2.2} />
+      ) : failed ? (
+        <AlertCircle className="status-hud-icon task-failed" strokeWidth={2.2} />
+      ) : (
+        <Loader2 className="status-hud-icon task-run spin" strokeWidth={2.4} />
+      )}
+      <div className="status-hud-progress-col">
+        <div className="status-hud-progress-top">
+          <span className="status-hud-label status-hud-file" title={activity.title}>
+            {activity.title}
+          </span>
+          <span className="status-hud-sublabel">
+            {done ? "Done" : failed ? "Failed" : pct != null ? `${pct}%` : activity.detail || "Running"}
+          </span>
+        </div>
+        {!done && !failed && pct != null && (
+          <div className="status-hud-mini-track">
+            <span className="status-hud-mini-fill task" style={{ width: `${Math.max(4, pct)}%` }} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
 };
 
 const DownloadHud: React.FC<{ activity: DownloadActivity }> = ({ activity }) => {

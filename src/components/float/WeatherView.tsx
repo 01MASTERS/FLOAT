@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { getWeather, searchWeatherLocations, Weather, WeatherLocation } from "../../platform";
 import { FloatSettings, loadSettings, saveSettings, subscribeToSettings } from "../../services/settings";
+import { formatCacheAge, readCachedWeather, weatherCacheKey, WEATHER_TTL_MS, writeCachedWeather } from "../../services/weatherCache";
 import { SkyIcon, skyFor, SKY_LABEL } from "./Widgets";
 import "./WeatherView.css";
 
@@ -219,9 +220,20 @@ export const WeatherView: React.FC = () => {
   useEffect(() => subscribeToSettings(setSettings), []);
 
   const hasLocation = settings.weatherEnabled;
+  const cacheKey = weatherCacheKey(
+    settings.weatherCity,
+    settings.weatherFahrenheit,
+    settings.weatherLat,
+    settings.weatherLon
+  );
   const [editingLocation, setEditingLocation] = useState(!hasLocation);
 
-  const [weather, setWeather] = useState<Weather | null>(null);
+  const [weather, setWeather] = useState<Weather | null>(() =>
+    hasLocation ? readCachedWeather(cacheKey)?.weather ?? null : null
+  );
+  const [cachedAt, setCachedAt] = useState<number | null>(() =>
+    hasLocation ? readCachedWeather(cacheKey)?.savedAt ?? null : null
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -249,13 +261,16 @@ export const WeatherView: React.FC = () => {
       })
         .then((w) => {
           setWeather(w);
+          setCachedAt(Date.now());
           setError(null);
+          writeCachedWeather(cacheKey, w);
         })
         .catch((e) => setError(String(e)))
         .finally(() => setLoading(false));
     },
     [
       hasLocation,
+      cacheKey,
       settings.weatherCity,
       settings.weatherFahrenheit,
       settings.weatherLat,
@@ -268,12 +283,25 @@ export const WeatherView: React.FC = () => {
   useEffect(() => {
     if (!hasLocation) {
       setWeather(null);
+      setCachedAt(null);
       return;
     }
-    fetchWeather(false);
-    const timer = setInterval(() => fetchWeather(false), 15 * 60_000);
-    return () => clearInterval(timer);
-  }, [hasLocation, fetchWeather]);
+    const cached = readCachedWeather(cacheKey);
+    if (cached) {
+      setWeather(cached.weather);
+      setCachedAt(cached.savedAt);
+    }
+    if (!cached || !cached.fresh || !cached.exactKeyMatch) {
+      fetchWeather(false);
+    }
+    const onOnline = () => fetchWeather(false);
+    window.addEventListener("online", onOnline);
+    const timer = setInterval(() => fetchWeather(false), WEATHER_TTL_MS);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      clearInterval(timer);
+    };
+  }, [hasLocation, cacheKey, fetchWeather]);
 
   // Debounced Open-Meteo location search
   useEffect(() => {
@@ -510,7 +538,10 @@ export const WeatherView: React.FC = () => {
           <MapPin size={13} strokeWidth={2.3} className="wx-pin-accent" />
           <span className="wx-loc-primary">{place.primary}</span>
           {place.secondary && <span className="wx-loc-secondary">{place.secondary}</span>}
-          <span className="wx-loc-time">· {localClock}</span>
+          <span className="wx-loc-time">
+            · {localClock}
+            {error && cachedAt ? ` · cached ${formatCacheAge(cachedAt)}` : ""}
+          </span>
           <Pencil size={10} strokeWidth={2.2} className="wx-loc-edit" />
         </button>
 

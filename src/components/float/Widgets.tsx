@@ -8,6 +8,7 @@ import {
 } from "../../platform";
 import { FloatSettings, loadSettings, subscribeToSettings } from "../../services/settings";
 import { useCalendarStore, upcomingLabel } from "../../services/calendar";
+import { formatCacheAge, readCachedWeather, weatherCacheKey, WEATHER_TTL_MS, writeCachedWeather } from "../../services/weatherCache";
 import "./Widgets.css";
 
 export { upcomingLabel };
@@ -72,31 +73,81 @@ export const SkyIcon: React.FC<{ sky: Sky; day: boolean; className?: string }> =
 /** Temperature and sky for the configured city (opt-in). Renders nothing when off. */
 export const WeatherChip: React.FC<{ onClick?: () => void }> = ({ onClick }) => {
   const { weatherEnabled, weatherCity, weatherLat, weatherLon, weatherRegion, weatherCountry, weatherFahrenheit } = useSettings();
-  const [weather, setWeather] = useState<Weather | null>(null);
+  const cacheKey = weatherCacheKey(weatherCity, weatherFahrenheit, weatherLat, weatherLon);
+  const [weather, setWeather] = useState<Weather | null>(() =>
+    weatherEnabled ? readCachedWeather(cacheKey)?.weather ?? null : null
+  );
+  const [cachedAt, setCachedAt] = useState<number | null>(() =>
+    weatherEnabled ? readCachedWeather(cacheKey)?.savedAt ?? null : null
+  );
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setWeather(null);
+    if (!weatherEnabled) {
+      setWeather(null);
+      setCachedAt(null);
+      setError(null);
+      return;
+    }
+
+    const cached = readCachedWeather(cacheKey);
+    if (cached) {
+      setWeather(cached.weather);
+      setCachedAt(cached.savedAt);
+    }
     setError(null);
-    if (!weatherEnabled) return;
+
     let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryDelay = 30_000;
     const queryCity = weatherCity.trim() || "auto";
-    const load = () =>
+
+    const load = (force = false) => {
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
       getWeather(queryCity, weatherFahrenheit, {
         lat: weatherLat,
         lon: weatherLon,
         region: weatherRegion,
         country: weatherCountry,
+        forceRefresh: force,
       })
-        .then((w) => !cancelled && (setWeather(w), setError(null)))
-        .catch((e) => !cancelled && setError(String(e)));
-    load();
-    const timer = setInterval(load, 15 * 60_000);
+        .then((w) => {
+          if (cancelled) return;
+          setWeather(w);
+          setCachedAt(Date.now());
+          setError(null);
+          retryDelay = 30_000;
+          writeCachedWeather(cacheKey, w);
+        })
+        .catch((e) => {
+          if (cancelled) return;
+          setError(String(e));
+          // Retry with backoff only while online; keep showing cached data.
+          if (navigator.onLine) {
+            retryTimer = setTimeout(() => load(false), retryDelay);
+            retryDelay = Math.min(5 * 60_000, retryDelay * 2);
+          }
+        });
+    };
+
+    // Always render cached immediately; refresh silently if stale or mismatched.
+    if (!cached || !cached.fresh || !cached.exactKeyMatch) {
+      load(false);
+    }
+
+    const onOnline = () => load(false);
+    window.addEventListener("online", onOnline);
+    const timer = setInterval(() => load(false), WEATHER_TTL_MS);
     return () => {
       cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      window.removeEventListener("online", onOnline);
       clearInterval(timer);
     };
-  }, [weatherEnabled, weatherCity, weatherLat, weatherLon, weatherRegion, weatherCountry, weatherFahrenheit]);
+  }, [weatherEnabled, cacheKey, weatherCity, weatherLat, weatherLon, weatherRegion, weatherCountry, weatherFahrenheit]);
 
   if (!weatherEnabled) return null;
   if (!weather) {
@@ -111,18 +162,19 @@ export const WeatherChip: React.FC<{ onClick?: () => void }> = ({ onClick }) => 
         }}
         data-no-drag="true"
       >
-        {error ? "Weather unavailable" : "Detecting weather…"}
+        {error ? "Weather unavailable" : "Loading weather…"}
       </button>
     );
   }
   const sky = skyFor(weather.code);
   const range =
     weather.high != null && weather.low != null ? ` · H ${Math.round(weather.high)}° L ${Math.round(weather.low)}°` : "";
+  const ageNote = error && cachedAt ? ` · updated ${formatCacheAge(cachedAt)}` : "";
   return (
     <button
       type="button"
       className="wx-chip wx-chip-btn"
-      title={`${weather.city}: ${SKY_LABEL[sky]}${range}`}
+      title={`${weather.city}: ${SKY_LABEL[sky]}${range}${ageNote}`}
       onClick={(e) => {
         e.stopPropagation();
         onClick?.();

@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "FLOAT Companion",
+  "version": "1.0.0",
+  "minimum_chrome_version": "116",
+  "description": "Lightweight media, live stream, and download bridge for FLOAT Dynamic Island on Windows.",
+  "permissions": ["tabs", "downloads", "storage", "alarms", "scripting"],
+  "host_permissions": [
+    "http://127.0.0.1:47823/*",
+    "https://www.youtube.com/*",
+    "https://music.youtube.com/*",
+    "https://www.instagram.com/*",
+    "https://www.twitch.tv/*",
+    "https://open.spotify.com/*",
+    "https://soundcloud.com/*",
+    "https://vimeo.com/*",
+    "https://www.netflix.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://music.youtube.com/*",
+        "https://www.instagram.com/*",
+        "https://www.twitch.tv/*",
+        "https://open.spotify.com/*",
+        "https://soundcloud.com/*",
+        "https://vimeo.com/*",
+        "https://www.netflix.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "FLOAT Companion",
+    "default_popup": "popup.html"
+  }
+}

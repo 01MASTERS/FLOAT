@@ -23,7 +23,8 @@ export class MediaTimelineManager {
     position: number,
     duration: number,
     isPlaying: boolean,
-    isLive = false
+    isLive = false,
+    liveEdge = 0
   ) {
     const isSessionChange = this.currentSessionId !== sessionId;
     const isTrackChange = !isSessionChange && this.currentTitle !== title;
@@ -37,7 +38,7 @@ export class MediaTimelineManager {
       this.isPlaying = isPlaying;
       this.duration = duration;
       this.isLive = isLive;
-      this.liveMaxPos = isLive ? Math.max(0, position) : 0;
+      this.liveMaxPos = isLive ? Math.max(liveEdge, position) : 0;
       this.lastRenderedSec = -1;
       this.isSeeking = false;
       this.seekPos = null;
@@ -52,7 +53,7 @@ export class MediaTimelineManager {
       this.isPlaying = isPlaying;
       this.duration = duration;
       this.isLive = isLive;
-      this.liveMaxPos = isLive ? Math.max(0, position) : 0;
+      this.liveMaxPos = isLive ? Math.max(liveEdge, position) : 0;
       this.lastRenderedSec = -1;
       this.isSeeking = false;
       this.seekPos = null;
@@ -74,7 +75,7 @@ export class MediaTimelineManager {
       this.duration = duration;
       this.isLive = isLive;
       if (isLive) {
-        this.liveMaxPos = Math.max(this.liveMaxPos, position);
+        this.liveMaxPos = Math.max(this.liveMaxPos, position, liveEdge);
       } else {
         this.liveMaxPos = 0;
       }
