@@ -108,6 +108,16 @@ const FLOATING_IDLE_HEIGHT = 36;
 // like the Dynamic Island on iPhone and the new MacBook Pro.
 const PILL_DOCK_TOP = 6;
 const SURFACE_WIDTH = 580;
+const MAIL_CLEARED_KEY = "float_mail_cleared_at_v1";
+
+/** Clear all on the Gmail tab only hides mail here: FLOAT can't mark it read.
+ *  By time, not id: Gmail lists the newest 20, so older mail would slide back in.
+ *  shortcut: once cleared, the count stops at those 20; have Gmail count from a date if that matters. */
+function hideClearedMail(mail: MailStatus | null, clearedAt: number): MailStatus | null {
+  if (!mail || !clearedAt) return mail;
+  const messages = mail.messages.filter((m) => m.receivedMs > clearedAt);
+  return { ...mail, messages, unreadCount: messages.length };
+}
 const SURFACE_HEIGHT = 244;
 // Agents: room for a whole checklist at a glance.
 const SURFACE_TALL_HEIGHT = 336;
@@ -208,6 +218,8 @@ const FloatShell: React.FC = () => {
   const [chromeDownloads, setChromeDownloads] = useState<ChromeDownloadItem[]>([]);
   const [antigravityTasks, setAntigravityTasks] = useState<AntigravityTaskItem[]>([]);
   const [mail, setMail] = useState<MailStatus | null>(null);
+  const [mailClearedAt, setMailClearedAt] = useState(() => Number(localStorage.getItem(MAIL_CLEARED_KEY)) || 0);
+  const shownMail = useMemo(() => hideClearedMail(mail, mailClearedAt), [mail, mailClearedAt]);
   const seenMailIdsRef = useRef<Set<string> | null>(null);
   const prevTaskStatusesRef = useRef<Map<string, string>>(new Map());
   const downloadsPausedAt = useRef<Map<string, number>>(new Map());
@@ -692,6 +704,18 @@ const FloatShell: React.FC = () => {
     dismissKind("notification");
     setNotificationPreviewOpen(false);
   }, [dismissKind]);
+
+  const handleClearMail = useCallback(() => {
+    if (!mail?.messages.length) return;
+    const newest = Math.max(...mail.messages.map((m) => m.receivedMs));
+    setMailClearedAt(newest);
+    try {
+      localStorage.setItem(MAIL_CLEARED_KEY, String(newest));
+    } catch {
+      // Cleared until the next restart.
+    }
+    dismissKind("gmail");
+  }, [mail, dismissKind]);
 
   const handlePillClick = useCallback(() => {
 
@@ -2192,7 +2216,8 @@ const FloatShell: React.FC = () => {
             onClearAllNotifications={handleClearAllNotifications}
             chromeDownloads={chromeDownloads}
             antigravityTasks={antigravityTasks}
-            mail={mail}
+            mail={shownMail}
+            onClearMail={handleClearMail}
             focusActive={focusState?.status === "active"}
             request={surfaceRequest}
             onTabChange={(tab) => {

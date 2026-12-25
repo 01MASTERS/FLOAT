@@ -43,6 +43,7 @@ Progress: [██████████] 100%
 | `261105-smart-battery-audio-device-mini-eq` | Smart battery alerts, audio device/Bluetooth connect pill, and mini equalizer in media notch | 2026-11-05 | Complete ✓ |
 | `261106-branch-merge-and-conflict-resolution` | Move local commits to branch, reset main to upstream v3.1.0, merge and resolve conflicts | 2026-11-06 | Complete ✓ |
 | `261225-claude-code-task-detection` | Show running Claude Code sessions like Antigravity tasks | 2026-12-25 | Complete ✓ |
+| `261225-gmail-clear-all` | Clear all on the Gmail tab: hides listed mail in FLOAT, leaves it unread in Gmail | 2026-12-25 | Complete ✓ |
 
 ## Performance Metrics
 

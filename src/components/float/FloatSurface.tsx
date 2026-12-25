@@ -30,6 +30,7 @@ interface FloatSurfaceProps {
   chromeDownloads?: ChromeDownloadItem[];
   antigravityTasks?: AntigravityTaskItem[];
   mail?: MailStatus | null;
+  onClearMail?: () => void;
   focusActive?: boolean;
   /** Switch to a tab from outside (the search hotkey); a new nonce re-applies it. */
   request?: SurfaceRequest | null;
@@ -78,6 +79,7 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
   chromeDownloads = [],
   antigravityTasks = [],
   mail = null,
+  onClearMail = () => {},
   focusActive = false,
   request = null,
   onTabChange,
@@ -213,6 +215,7 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
             onClearAll={onClearAllNotifications}
             chromeDownloads={chromeDownloads}
             mail={mail}
+            onClearMail={onClearMail}
             onOpenSettings={(section) => {
               openSettingsWindow(section);
               onCollapse();

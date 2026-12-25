@@ -179,6 +179,7 @@ To view stored notifications at any time:
 
 - **Individual Dismissal**: Click the circular `✕` button on any notification card to dismiss it. The card animates out and the badge count updates immediately.
 - **Clear All**: Click **Clear All** in the top-right corner to dismiss all notifications simultaneously and transition to the empty state (*"No new notifications"*).
+- **Clear All on the Gmail tab**: Hides the listed mail in FLOAT only. It stays unread in Gmail, and newer mail still shows up.
 
 ---
 

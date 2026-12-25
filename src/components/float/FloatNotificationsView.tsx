@@ -19,6 +19,7 @@ interface FloatNotificationsViewProps {
   onClearAll: () => void;
   chromeDownloads?: ChromeDownloadItem[];
   mail?: MailStatus | null;
+  onClearMail: () => void;
   onOpenSettings?: (section?: string) => void;
 }
 
@@ -61,6 +62,7 @@ export const FloatNotificationsView: React.FC<FloatNotificationsViewProps> = ({
   onClearAll,
   chromeDownloads = [],
   mail = null,
+  onClearMail,
   onOpenSettings,
 }) => {
   const mailCount = mail?.unreadCount ?? 0;
@@ -107,6 +109,20 @@ export const FloatNotificationsView: React.FC<FloatNotificationsViewProps> = ({
               setClearing(true);
               requestAnimationFrame(onClearAll);
             }}
+            data-no-drag="true"
+          >
+            Clear all
+          </button>
+        )}
+        {tab === "gmail" && mail?.signedIn && mail.messages.length > 0 && (
+          <button
+            type="button"
+            className="view-action"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClearMail();
+            }}
+            title="Hide these here. They stay unread in Gmail."
             data-no-drag="true"
           >
             Clear all
@@ -194,7 +210,7 @@ export const FloatNotificationsView: React.FC<FloatNotificationsViewProps> = ({
             )}
           </div>
         ) : mail.messages.length === 0 ? (
-          <div className="view-empty">No unread mail</div>
+          <div className="view-empty">No new mail</div>
         ) : (
           <div className="notif-list" data-no-drag="true">
             {mail.messages.map((msg) => (
