@@ -189,6 +189,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   <div className="calendar-day-items">
                     {items.map((event, idx) => (
                       <CalendarEventRow
+                        place={filteredEvents.indexOf(event)}
                         key={`${event.kind}-${event.start}-${event.title}-${idx}`}
                         event={event}
                         nowMs={nowMs}
@@ -237,6 +238,8 @@ const TodayPanel: React.FC<{ nowMs: number; next: CalendarEvent | null }> = ({ n
 };
 
 interface CalendarEventRowProps {
+  /** Where it is in the list; it slides only when this changes. */
+  place: number;
   event: CalendarEvent;
   nowMs: number;
   today: boolean;
@@ -245,6 +248,7 @@ interface CalendarEventRowProps {
 }
 
 const CalendarEventRow: React.FC<CalendarEventRowProps> = ({
+  place,
   event,
   nowMs,
   today,
@@ -273,6 +277,7 @@ const CalendarEventRow: React.FC<CalendarEventRowProps> = ({
   return (
     <motion.div
       layout="position"
+      layoutDependency={place}
       initial={{ opacity: 0, y: 4 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, scale: 0.97 }}

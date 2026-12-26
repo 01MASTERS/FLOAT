@@ -1,16 +1,21 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { ArrowDownToLine, ExternalLink, FolderOpen, Mail, Pause, Play, X } from "lucide-react";
+import { ArrowDownToLine, FolderOpen, Pause, Play, Reply, X } from "lucide-react";
 import {
   ChromeDownloadItem,
   controlChromeDownload,
+  FileOp,
+  MailMessage,
   MailStatus,
   NotificationItem,
   openBrowserUrl,
   openDownload,
   openNotificationApp,
+  replyToNotification,
 } from "../../platform";
-import { AppIcon } from "./AppIcon";
+import { loadSettings, subscribeToSettings } from "../../services/settings";
+import { AppIcon, GmailIcon, OriginIcon } from "./AppIcon";
+import { FILE_OP_ICONS } from "./StatusHud";
 import "./FloatNotificationsView.css";
 
 interface FloatNotificationsViewProps {
@@ -18,12 +23,17 @@ interface FloatNotificationsViewProps {
   onDismiss: (id: number) => void;
   onClearAll: () => void;
   chromeDownloads?: ChromeDownloadItem[];
+  /** Files being copied, moved, extracted... right now. */
+  fileOps?: FileOp[];
   mail?: MailStatus | null;
   onClearMail: () => void;
+  onDismissMail: (id: string) => void;
   onOpenSettings?: (section?: string) => void;
+  /** Open with the reply box of this notification. */
+  replyTo?: number | null;
 }
 
-type ActivityTab = "notifs" | "gmail" | "downloads";
+type ActivityTab = "notifs" | "gmail" | "files";
 
 function relativeTime(timestamp: number): string {
   const mins = Math.floor(Math.max(0, Date.now() - timestamp) / 60_000);
@@ -46,34 +56,236 @@ function formatEta(sec: number | null): string {
   return `${Math.floor(sec / 60)}m ${sec % 60}s left`;
 }
 
+/** Where a row is in the list. Rows slide when it changes and are left alone
+ *  otherwise: measuring them at every tick of a download made them quiver. */
+interface Placed {
+  place: string;
+}
+
 const listMotion = {
   initial: { opacity: 0, y: 8, scale: 0.98 },
   animate: { opacity: 1, y: 0, scale: 1 },
 };
 const listEase = [0.32, 0.72, 0, 1] as const;
 // "Clear all" sweeps down the rows you can see; the rest go with the last one.
-const CLEAR_STAGGER_S = 0.045;
+const CLEAR_STAGGER_S = 0.055;
 const CLEAR_ROWS = 5;
+// How long "Sent" stays before the answered notification leaves.
+const SENT_MS = 900;
 
-/** What needs a look: Windows and browser notifications, unread Gmail, and downloads. */
+/** A row swept off to the side; with "Clear all", one after the other. */
+type RowExit = ReturnType<typeof rowExit>;
+const rowExit = (index: number, clearing: boolean) => ({
+  opacity: 0,
+  x: 72,
+  scale: 0.94,
+  filter: "blur(5px)",
+  height: 0,
+  marginBottom: 0,
+  paddingTop: 0,
+  paddingBottom: 0,
+  transition: {
+    duration: 0.32,
+    ease: listEase,
+    // The gap closes once the row is on its way out.
+    height: { duration: 0.24, ease: listEase, delay: 0.1 + (clearing ? Math.min(index, CLEAR_ROWS) * CLEAR_STAGGER_S : 0) },
+    delay: clearing ? Math.min(index, CLEAR_ROWS) * CLEAR_STAGGER_S : 0,
+  },
+});
+
+/** Clears just this row. */
+const DismissButton: React.FC<{ label: string; title: string; onDismiss: () => void }> = ({ label, title, onDismiss }) => (
+  <button
+    type="button"
+    className="notif-dismiss"
+    onClick={(e) => {
+      e.stopPropagation();
+      onDismiss();
+    }}
+    aria-label={label}
+    title={title}
+    data-no-drag="true"
+  >
+    <X size={12} strokeWidth={2.4} />
+  </button>
+);
+
+/** One notification: a click opens its app, and WhatsApp's can be answered here. */
+const NotificationRow: React.FC<Placed & { item: NotificationItem; exit: RowExit; replying: boolean; onReply: (open: boolean) => void; onDismiss: () => void }> = ({
+  place,
+  item,
+  exit,
+  replying,
+  onReply,
+  onDismiss,
+}) => {
+  const [text, setText] = useState("");
+  const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
+  const [error, setError] = useState<string | null>(null);
+
+  const send = () => {
+    if (!text.trim() || state !== "idle") return;
+    setState("sending");
+    setError(null);
+    replyToNotification(item, text)
+      .then(() => {
+        setState("sent");
+        setTimeout(onDismiss, SENT_MS);
+      })
+      .catch((e) => {
+        // What you typed stays, to try again.
+        setState("idle");
+        setError(String(e));
+      });
+  };
+
+  return (
+    <motion.div
+      layout="position"
+      layoutDependency={place}
+      {...listMotion}
+      exit={exit}
+      transition={{ duration: 0.22, ease: listEase }}
+      className="notif-row"
+      onClick={() => {
+        if (replying) return;
+        openNotificationApp(item.appId, item.appName, item.launchArgs);
+        onDismiss();
+      }}
+      title={replying ? undefined : `Open ${item.appName || "app"}`}
+    >
+      <AppIcon appId={item.appId} appName={item.appName} iconUrl={item.iconUrl} size={28} />
+      <div className="notif-text">
+        <div className="notif-top">
+          <span className="notif-title">{item.title || item.appName || "Notification"}</span>
+          <span className="notif-meta">
+            {item.title ? `${item.appName} · ` : ""}
+            {relativeTime(item.timestamp)}
+          </span>
+        </div>
+        {item.body && <span className="notif-body">{item.body}</span>}
+        {item.canReply && !replying && (
+          <button
+            type="button"
+            className="notif-reply-open"
+            onClick={(e) => {
+              e.stopPropagation();
+              onReply(true);
+            }}
+            data-no-drag="true"
+          >
+            <Reply size={12} strokeWidth={2.4} />
+            Reply
+          </button>
+        )}
+        {replying && (
+          <form
+            className="notif-reply"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              send();
+            }}
+          >
+            <input
+              autoFocus
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                // Esc puts the box away, not the whole panel.
+                e.stopPropagation();
+                e.nativeEvent.stopImmediatePropagation();
+                if (e.key === "Escape") onReply(false);
+              }}
+              disabled={state !== "idle"}
+              maxLength={2000}
+              placeholder={`Reply to ${item.title || item.appName}`}
+              aria-label={`Reply to ${item.title || item.appName}`}
+              data-no-drag="true"
+            />
+            <button type="submit" disabled={!text.trim() || state !== "idle"} data-no-drag="true">
+              {state === "sending" ? "Sending…" : state === "sent" ? "Sent" : "Send"}
+            </button>
+          </form>
+        )}
+        {error && <span className="notif-reply-error" role="alert">{error}</span>}
+      </div>
+      {!replying && <DismissButton label={`Clear notification from ${item.appName}`} title="Clear" onDismiss={onDismiss} />}
+    </motion.div>
+  );
+};
+
+const MailRow: React.FC<Placed & { msg: MailMessage; exit: RowExit; onDismiss: () => void }> = ({ place, msg, exit, onDismiss }) => (
+  <motion.div
+    layout="position"
+      layoutDependency={place}
+    {...listMotion}
+    exit={exit}
+    transition={{ duration: 0.22, ease: listEase }}
+    className="notif-row"
+    onClick={() => openBrowserUrl(msg.url)}
+    title={`Open "${msg.subject}" in Gmail`}
+  >
+    <GmailIcon size={28} />
+    <div className="notif-text">
+      <div className="notif-top">
+        <span className="notif-title">{msg.subject}</span>
+        <span className="notif-meta">{relativeTime(msg.receivedMs)}</span>
+      </div>
+      <span className="notif-body">
+        <strong>{msg.from}</strong>
+        {msg.snippet ? ` · ${msg.snippet}` : ""}
+      </span>
+    </div>
+    <DismissButton label={`Clear "${msg.subject}"`} title="Clear here. It stays unread in Gmail" onDismiss={onDismiss} />
+  </motion.div>
+);
+
+const EMPTY: Record<ActivityTab, string> = { notifs: "No notifications", gmail: "No new mail", files: "No downloads or file jobs in progress" };
+
+/** What needs a look: Windows and browser notifications, unread Gmail, and
+ *  downloads, on a tab each or in one list (Settings › Notifications). */
 export const FloatNotificationsView: React.FC<FloatNotificationsViewProps> = ({
   notifications,
   onDismiss,
   onClearAll,
   chromeDownloads = [],
+  fileOps = [],
   mail = null,
   onClearMail,
+  onDismissMail,
   onOpenSettings,
+  replyTo = null,
 }) => {
   const mailCount = mail?.unreadCount ?? 0;
+  const [single, setSingle] = useState(() => loadSettings().singleActivityList);
+  useEffect(() => subscribeToSettings((s) => setSingle(s.singleActivityList)), []);
   const [tab, setTab] = useState<ActivityTab>(() =>
-    chromeDownloads.some((d) => d.state === "in_progress") || (notifications.length === 0 && chromeDownloads.length > 0)
-      ? "downloads"
+    replyTo !== null
+      ? "notifs"
+      : fileOps.length > 0 || chromeDownloads.some((d) => d.state === "in_progress") || (notifications.length === 0 && chromeDownloads.length > 0)
+      ? "files"
       : notifications.length === 0 && mailCount > 0
       ? "gmail"
       : "notifs"
   );
   const [clearing, setClearing] = useState(false);
+  const [replying, setReplying] = useState<number | null>(replyTo);
+
+  const shows = (which: ActivityTab) => single || tab === which;
+  const mails = shows("gmail") && mail?.signedIn ? mail.messages : [];
+  const notifs = shows("notifs") ? notifications : [];
+  const downloads = shows("files") ? chromeDownloads : [];
+  const jobs = shows("files") ? fileOps : [];
+  // What is moving first, then the newest of the rest.
+  const timed = [
+    ...notifs.map((item) => ({ at: item.timestamp, item })),
+    ...mails.map((msg) => ({ at: msg.receivedMs, msg })),
+  ];
+  if (single) timed.sort((a, b) => b.at - a.at);
+  // An open reply box pushes the rows below it down as well.
+  const placeOf = (i: number) => `${jobs.length + downloads.length + i}:${replying}`;
+  const needsMailSetup = !single && tab === "gmail" && !mail?.signedIn;
 
   const tabButton = (id: ActivityTab, label: string, count: number) => (
     <button
@@ -81,7 +293,10 @@ export const FloatNotificationsView: React.FC<FloatNotificationsViewProps> = ({
       role="tab"
       aria-selected={tab === id}
       className={tab === id ? "active" : ""}
-      onClick={() => setTab(id)}
+      onClick={() => {
+        setClearing(false);
+        setTab(id);
+      }}
       data-no-drag="true"
     >
       {label}
@@ -93,13 +308,14 @@ export const FloatNotificationsView: React.FC<FloatNotificationsViewProps> = ({
     <div className="view notifs-view">
       <div className="view-header notifs-header">
         <span className="view-title">Activity</span>
-        <div className="segmented notifs-seg" role="tablist" aria-label="Activity filter">
-          {tabButton("notifs", "Notifications", notifications.length)}
-          {tabButton("gmail", "Gmail", mailCount)}
-          {tabButton("downloads", "Downloads", chromeDownloads.length)}
-        </div>
-
-        {tab === "notifs" && notifications.length > 0 && (
+        {!single && (
+          <div className="segmented notifs-seg" role="tablist" aria-label="Activity filter">
+            {tabButton("notifs", "Notifications", notifications.length)}
+            {tabButton("gmail", "Gmail", mailCount)}
+            {tabButton("files", "Files", chromeDownloads.length + fileOps.length)}
+          </div>
+        )}
+        {timed.length > 0 && (
           <button
             type="button"
             className="view-action"
@@ -107,22 +323,12 @@ export const FloatNotificationsView: React.FC<FloatNotificationsViewProps> = ({
               e.stopPropagation();
               // Rows leave with the timing they were last drawn with.
               setClearing(true);
-              requestAnimationFrame(onClearAll);
+              requestAnimationFrame(() => {
+                if (notifs.length > 0) onClearAll();
+                if (mails.length > 0) onClearMail();
+              });
             }}
-            data-no-drag="true"
-          >
-            Clear all
-          </button>
-        )}
-        {tab === "gmail" && mail?.signedIn && mail.messages.length > 0 && (
-          <button
-            type="button"
-            className="view-action"
-            onClick={(e) => {
-              e.stopPropagation();
-              onClearMail();
-            }}
-            title="Hide these here. They stay unread in Gmail."
+            title={mails.length > 0 ? "Mail is only hidden here. It stays unread in Gmail." : undefined}
             data-no-drag="true"
           >
             Clear all
@@ -130,135 +336,100 @@ export const FloatNotificationsView: React.FC<FloatNotificationsViewProps> = ({
         )}
       </div>
 
-      {tab === "notifs" && (
-        <div className="notif-list" data-no-drag="true">
+      {needsMailSetup ? (
+        <div className="view-empty notif-empty-cta">
+          <span>
+            {mail?.checked
+              ? "Sign in to Gmail in the browser that has the FLOAT extension."
+              : "Unread mail shows here once the FLOAT extension is in your browser."}
+          </span>
+          {onOpenSettings && !mail?.checked && (
+            <button
+              type="button"
+              className="chip"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenSettings("setup");
+              }}
+              data-no-drag="true"
+            >
+              Open Setup Guide
+            </button>
+          )}
+        </div>
+      ) : (
+        // Keyed by tab, so switching tabs doesn't sweep the old one's rows away.
+        <div key={single ? "all" : tab} className="notif-list" data-no-drag="true">
           {/* The list stays while its rows leave, so the last one and "Clear all" animate too. */}
           <AnimatePresence initial={false} onExitComplete={() => setClearing(false)}>
-            {notifications.map((item, i) => (
-              <motion.div
-                key={item.id}
-                layout="position"
-                {...listMotion}
-                exit={{
-                  opacity: 0,
-                  x: 28,
-                  scale: 0.96,
-                  height: 0,
-                  marginBottom: 0,
-                  paddingTop: 0,
-                  paddingBottom: 0,
-                  transition: { duration: 0.26, ease: listEase, delay: clearing ? Math.min(i, CLEAR_ROWS) * CLEAR_STAGGER_S : 0 },
-                }}
-                transition={{ duration: 0.22, ease: listEase }}
-                  className="notif-row"
-                  onClick={() => {
-                    openNotificationApp(item.appId, item.appName, item.launchArgs);
-                    onDismiss(item.id);
-                  }}
-                  title={`Open ${item.appName || "app"}`}
-                >
-                  <AppIcon appId={item.appId} appName={item.appName} iconUrl={item.iconUrl} size={28} />
-                  <div className="notif-text">
-                    <div className="notif-top">
-                      <span className="notif-title">{item.title || item.appName || "Notification"}</span>
-                      <span className="notif-meta">
-                        {item.title ? `${item.appName} · ` : ""}
-                        {relativeTime(item.timestamp)}
-                      </span>
-                    </div>
-                    {item.body && <span className="notif-body">{item.body}</span>}
-                  </div>
-                  <button
-                    type="button"
-                    className="notif-dismiss"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onDismiss(item.id);
-                    }}
-                    aria-label={`Dismiss notification from ${item.appName}`}
-                    data-no-drag="true"
-                  >
-                    <X size={12} strokeWidth={2.4} />
-                  </button>
-                </motion.div>
-              ))}
-          </AnimatePresence>
-          {notifications.length === 0 && !clearing && <div className="view-empty notif-empty">No notifications</div>}
-        </div>
-      )}
-
-      {tab === "gmail" &&
-        (!mail?.signedIn ? (
-          <div className="view-empty notif-empty-cta">
-            <span>
-              {mail?.checked
-                ? "Sign in to Gmail in the browser that has the FLOAT extension."
-                : "Unread mail shows here once the FLOAT extension is in your browser."}
-            </span>
-            {onOpenSettings && !mail?.checked && (
-              <button
-                type="button"
-                className="chip"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenSettings("setup");
-                }}
-                data-no-drag="true"
-              >
-                Open Setup Guide
-              </button>
+            {jobs.map((op, i) => (
+              <FileJobRow key={`f${op.id}`} place={String(i)} op={op} />
+            ))}
+            {downloads.map((dl, i) => (
+              <DownloadRow key={`d${dl.id}`} place={String(jobs.length + i)} dl={dl} />
+            ))}
+            {timed.map((entry, i) =>
+              "msg" in entry ? (
+                <MailRow
+                  key={`m${entry.msg.id}`}
+                  place={placeOf(i)}
+                  msg={entry.msg}
+                  exit={rowExit(i, clearing)}
+                  onDismiss={() => onDismissMail(entry.msg.id)}
+                />
+              ) : (
+                <NotificationRow
+                  key={`n${entry.item.id}`}
+                  place={placeOf(i)}
+                  item={entry.item}
+                  exit={rowExit(i, clearing)}
+                  replying={replying === entry.item.id}
+                  onReply={(open) => setReplying(open ? entry.item.id : null)}
+                  onDismiss={() => onDismiss(entry.item.id)}
+                />
+              )
             )}
-          </div>
-        ) : mail.messages.length === 0 ? (
-          <div className="view-empty">No new mail</div>
-        ) : (
-          <div className="notif-list" data-no-drag="true">
-            {mail.messages.map((msg) => (
-              <button
-                key={msg.id}
-                type="button"
-                className="notif-row notif-click-row"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openBrowserUrl(msg.url);
-                }}
-                title={`Open "${msg.subject}" in Gmail`}
-                data-no-drag="true"
-              >
-                <span className="notif-badge-icon gmail">
-                  <Mail size={14} strokeWidth={2.2} />
-                </span>
-                <div className="notif-text">
-                  <div className="notif-top">
-                    <span className="notif-title">{msg.subject}</span>
-                    <span className="notif-meta">{relativeTime(msg.receivedMs)}</span>
-                  </div>
-                  <span className="notif-body">
-                    <strong>{msg.from}</strong>
-                    {msg.snippet ? ` · ${msg.snippet}` : ""}
-                  </span>
-                </div>
-                <ExternalLink size={12} className="notif-ext" />
-              </button>
-            ))}
-          </div>
-        ))}
-
-      {tab === "downloads" && (
-        <div className="notif-list" data-no-drag="true">
-          <AnimatePresence initial={false}>
-            {chromeDownloads.map((dl) => (
-              <DownloadRow key={dl.id} dl={dl} />
-            ))}
           </AnimatePresence>
-          {chromeDownloads.length === 0 && <div className="view-empty notif-empty">No downloads in progress</div>}
+          {jobs.length + downloads.length + timed.length === 0 && !clearing && (
+            <div className="view-empty notif-empty">{single ? "You're all caught up" : EMPTY[tab]}</div>
+          )}
         </div>
       )}
     </div>
   );
 };
 
-const DownloadRow: React.FC<{ dl: ChromeDownloadItem }> = ({ dl }) => {
+/** A job another program runs: it can be followed here, not paused. */
+const FileJobRow: React.FC<Placed & { op: FileOp }> = ({ place, op }) => {
+  const Icon = FILE_OP_ICONS[op.kind];
+  return (
+    <motion.div
+      layout="position"
+      layoutDependency={place}
+      {...listMotion}
+      exit={rowExit(0, false)}
+      transition={{ duration: 0.22, ease: listEase }}
+      className="notif-row notif-live-row"
+    >
+      <OriginIcon app={op.app} size={28}>
+        <span className="notif-badge-icon download">
+          <Icon size={14} strokeWidth={2.2} />
+        </span>
+      </OriginIcon>
+      <div className="notif-text">
+        <div className="notif-top">
+          <span className="notif-title" title={op.title}>{op.title}</span>
+          <span className="notif-meta">{[op.percent !== null ? `${op.percent}%` : null, op.left].filter(Boolean).join(" · ") || "Starting…"}</span>
+        </div>
+        <div className="notif-progress-track">
+          <span className="notif-progress-fill download" style={{ width: `${Math.max(4, op.percent ?? 0)}%` }} />
+        </div>
+      </div>
+    </motion.div>
+  );
+};
+
+const DownloadRow: React.FC<Placed & { dl: ChromeDownloadItem }> = ({ place, dl }) => {
   const paused = dl.state === "paused";
   const pct = dl.total > 0 ? Math.min(100, Math.round((dl.received / dl.total) * 100)) : 0;
   const meta = [paused ? "Paused" : null, dl.total > 0 ? `${pct}%` : null, formatRate(dl.speedBps), formatEta(dl.etaSec)]
@@ -282,14 +453,17 @@ const DownloadRow: React.FC<{ dl: ChromeDownloadItem }> = ({ dl }) => {
   return (
     <motion.div
       layout="position"
+      layoutDependency={place}
       {...listMotion}
       exit={{ opacity: 0, scale: 0.96, height: 0, marginBottom: 0, paddingTop: 0, paddingBottom: 0 }}
       transition={{ duration: 0.22, ease: listEase }}
       className="notif-row notif-live-row"
     >
-      <span className="notif-badge-icon download">
-        <ArrowDownToLine size={14} strokeWidth={2.2} />
-      </span>
+      <OriginIcon app={dl.app} size={28}>
+        <span className="notif-badge-icon download">
+          <ArrowDownToLine size={14} strokeWidth={2.2} />
+        </span>
+      </OriginIcon>
       <div className="notif-text">
         <div className="notif-top">
           <span className="notif-title">{dl.name}</span>

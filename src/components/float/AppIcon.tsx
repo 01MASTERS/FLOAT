@@ -26,10 +26,12 @@ interface AppIconProps {
   iconUrl?: string;
   size?: number;
   className?: string;
+  /** Shown instead of the initial while there is no logo. */
+  fallback?: React.ReactNode;
 }
 
 /** The sending app's logo, falling back to its initial on a tinted tile. */
-export const AppIcon: React.FC<AppIconProps> = ({ appId, appName, iconUrl, size = 20, className = "" }) => {
+export const AppIcon: React.FC<AppIconProps> = ({ appId, appName, iconUrl, size = 20, className = "", fallback }) => {
   const [url, setUrl] = useState<string | null>(() => {
     if (iconUrl) return iconUrl;
     return appId ? cache.get(appId) ?? null : null;
@@ -61,6 +63,7 @@ export const AppIcon: React.FC<AppIconProps> = ({ appId, appName, iconUrl, size 
   if (url) {
     return <img className={`app-icon ${className}`} style={style} src={url} alt="" draggable={false} />;
   }
+  if (fallback) return <>{fallback}</>;
   const initial = (appName || "?").trim().charAt(0).toUpperCase() || "?";
   return (
     <span
@@ -72,6 +75,30 @@ export const AppIcon: React.FC<AppIconProps> = ({ appId, appName, iconUrl, size 
     </span>
   );
 };
+
+/** Gmail's logo. Drawn here: mail comes through the browser, so there is no
+ *  installed app to take it from. */
+export const GmailIcon: React.FC<{ size?: number }> = ({ size = 20 }) => (
+  <svg className="app-icon" width={size} height={size} viewBox="48 31 96 96" aria-hidden="true">
+    <path fill="#4285f4" d="M58 108h14V74L52 59v43c0 3.32 2.69 6 6 6" />
+    <path fill="#34a853" d="M120 108h14c3.32 0 6-2.69 6-6V59l-20 15" />
+    <path fill="#fbbc04" d="M120 48v26l20-15v-8c0-7.42-8.47-11.65-14.4-7.2" />
+    <path fill="#ea4335" d="M72 74V48l24 18 24-18v26L96 92" />
+    <path fill="#c5221f" d="M52 51v8l20 15V48l-5.6-4.2c-5.94-4.45-14.4-.22-14.4 7.2" />
+  </svg>
+);
+
+/** The icon of the program something came from, with a small mark of what it
+ *  is about; just the mark when the program isn't known. */
+export const OriginIcon: React.FC<{ app?: string | null; size?: number; children: React.ReactNode }> = ({ app, size = 22, children }) =>
+  app ? (
+    <span className="origin-icon">
+      <AppIcon appId={app} appName={app.split("\\").pop()} size={size} />
+      <span className="origin-mark">{children}</span>
+    </span>
+  ) : (
+    <>{children}</>
+  );
 
 function fallbackColor(name = ""): string {
   let hash = 0;

@@ -839,51 +839,33 @@ fn owns_source(source: &str, exe: &str) -> bool {
     source.split(['.', '\\', '/']).any(|part| part == stem) || (stem == "firefox" && source == "308046b0af4a39cb")
 }
 
+/// The program a process runs, as a full path.
+pub fn process_path(pid: u32) -> Option<String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 512];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut len).as_bool();
+        let _ = CloseHandle(process);
+        ok.then(|| String::from_utf16_lossy(&buf[..len as usize]))
+    }
+}
+
 #[cfg(target_os = "windows")]
 fn toggle_native_app_mute(source: Option<&str>) -> Option<bool> {
-    use windows::Win32::Media::Audio::{
-        eMultimedia, eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
-        ISimpleAudioVolume, MMDeviceEnumerator,
-    };
-    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
-    use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::core::ComInterface;
-
     let source = source.filter(|s| !s.is_empty())?;
     let mut result = None;
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
-        let device = enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia).ok()?;
-        let mgr: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None).ok()?;
-        let sessions = mgr.GetSessionEnumerator().ok()?;
-        let count = sessions.GetCount().ok()?;
-        for i in 0..count {
-            let Ok(ctrl) = sessions.GetSession(i) else { continue };
-            let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else { continue };
-            let Ok(pid) = ctrl2.GetProcessId() else { continue };
-            if pid == 0 {
-                continue;
-            }
-            let Ok(proc_h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { continue };
-            let mut buf = [0u16; 512];
-            let mut len = buf.len() as u32;
-            let ok = QueryFullProcessImageNameW(proc_h, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut len).as_bool();
-            let _ = CloseHandle(proc_h);
-            if !ok {
-                continue;
-            }
-            if owns_source(source, &String::from_utf16_lossy(&buf[..len as usize])) {
-                let Ok(vol) = ctrl.cast::<ISimpleAudioVolume>() else { continue };
-                // An app can have several streams: they all follow the first.
-                let next = match result {
-                    Some(next) => next,
-                    None => !vol.GetMute().ok()?.as_bool(),
-                };
-                if vol.SetMute(next, std::ptr::null()).is_ok() {
-                    result = Some(next);
-                }
+    for (id, vol) in crate::audioout::sessions().ok()? {
+        if owns_source(source, &id) {
+            // An app can have several streams: they all follow the first.
+            let next = match result {
+                Some(next) => next,
+                None => !unsafe { vol.GetMute() }.ok()?.as_bool(),
+            };
+            if unsafe { vol.SetMute(next, std::ptr::null()) }.is_ok() {
+                result = Some(next);
             }
         }
     }

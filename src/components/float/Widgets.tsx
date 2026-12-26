@@ -3,6 +3,7 @@ import {
   CalendarEvent,
   getSystemStats,
   getWeather,
+  runSystemCommand,
   SystemStats,
   Weather,
 } from "../../platform";
@@ -220,13 +221,22 @@ function rate(bytesPerSec: number): string {
 }
 
 const Meter: React.FC<{ label: string; percent: number }> = ({ label, percent }) => (
-  <span className="stat" title={`${label} ${Math.round(percent)}%`}>
+  <button
+    type="button"
+    className="stat"
+    title={`${label} ${Math.round(percent)}% · Open Task Manager`}
+    onClick={(e) => {
+      e.stopPropagation();
+      runSystemCommand("taskmanager").catch(() => {});
+    }}
+    data-no-drag="true"
+  >
     <span className="stat-label">{label}</span>
     <span className="stat-bar">
       <span className={percent > 85 ? "hot" : ""} style={{ width: `${Math.min(100, percent)}%` }} />
     </span>
     <span className="stat-value">{Math.round(percent)}%</span>
-  </span>
+  </button>
 );
 
 /** CPU, memory and network speed; sampled only while mounted. */

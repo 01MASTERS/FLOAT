@@ -2,10 +2,12 @@ import React from "react";
 import { motion } from "framer-motion";
 import { Activity } from "../../activities/types";
 import { useAlbumArt } from "./useAlbumArt";
+import { OriginIcon } from "./AppIcon";
 import { AudioBars } from "./AudioBars";
 import { TimerIcon } from "./Timer";
-import { FocusRing } from "./Focus";
-import { ArrowDownToLine, CalendarClock, Loader2 } from "lucide-react";
+import { FILE_OP_ICONS } from "./StatusHud";
+import { AgentIcon, agentOf } from "./AgentMark";
+import { ArrowDownToLine, CalendarClock } from "lucide-react";
 import "./SplitBubble.css";
 
 interface SplitBubbleProps {
@@ -39,12 +41,10 @@ export const SplitBubble: React.FC<SplitBubbleProps> = ({ activity, size, gap, d
         <MediaMinimal activity={activity} />
       ) : activity.kind === "timer" ? (
         <TimerIcon />
-      ) : activity.kind === "session" ? (
-        <FocusRing state={activity.state} size={22} stroke={2.5} />
       ) : activity.kind === "meeting" ? (
         <CalendarClock size={16} strokeWidth={2.2} color="var(--red)" />
-      ) : activity.kind === "chromeDownload" || activity.kind === "antigravityTask" ? (
-        <WorkIcon kind={activity.kind} />
+      ) : activity.kind === "chromeDownload" || activity.kind === "antigravityTask" || activity.kind === "fileOp" ? (
+        <WorkIcon work={activity} />
       ) : (
         <span className="split-bubble-dot" />
       )}
@@ -53,12 +53,16 @@ export const SplitBubble: React.FC<SplitBubbleProps> = ({ activity, size, gap, d
 };
 
 /** A download or task in progress, as small as it gets. */
-export const WorkIcon: React.FC<{ kind: "chromeDownload" | "antigravityTask" }> = ({ kind }) =>
-  kind === "chromeDownload" ? (
-    <ArrowDownToLine size={16} strokeWidth={2.2} color="var(--tint)" />
-  ) : (
-    <Loader2 className="status-hud-icon task-run spin" size={16} strokeWidth={2.4} />
+export type Work = Extract<Activity, { kind: "chromeDownload" | "antigravityTask" | "fileOp" }>;
+export const WorkIcon: React.FC<{ work: Work }> = ({ work }) => {
+  if (work.kind === "antigravityTask") return <AgentIcon agent={agentOf(work.taskId)} size={18} />;
+  const Icon = work.kind === "fileOp" ? FILE_OP_ICONS[work.op.kind] : ArrowDownToLine;
+  return (
+    <OriginIcon app={work.kind === "fileOp" ? work.op.app : work.app} size={20}>
+      <Icon size={16} strokeWidth={2.2} color="var(--tint)" />
+    </OriginIcon>
   );
+};
 
 const MediaMinimal: React.FC<{ activity: Extract<Activity, { kind: "media" }> }> = ({ activity }) => {
   const art = useAlbumArt(activity.session);

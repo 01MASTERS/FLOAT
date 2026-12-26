@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
-const LATEST: &str = "https://api.github.com/repos/Sahaj1207/FLOAT/releases/latest";
-const RELEASE_HOST: &str = "https://github.com/Sahaj1207/FLOAT/releases/download/";
+const LATEST: &str = "https://api.github.com/repos/01MASTERS/FLOAT/releases/latest";
+const RELEASE_HOST: &str = "https://github.com/01MASTERS/FLOAT/releases/download/";
 const MAX_INSTALLER_BYTES: u64 = 200 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -56,7 +56,7 @@ struct Progress {
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(10)))
-        .user_agent("FLOAT (https://github.com/Sahaj1207/FLOAT)")
+        .user_agent("FLOAT (https://github.com/01MASTERS/FLOAT)")
         .build()
         .into()
 }

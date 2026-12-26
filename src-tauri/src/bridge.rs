@@ -103,6 +103,9 @@ pub struct ChromeDownloadItem {
     pub eta_sec: Option<u64>,
     #[serde(default)]
     pub state: String,
+    /// The browser, as a path. Filled in here, never by the extension.
+    #[serde(default)]
+    pub app: Option<String>,
 }
 
 /// Unread Gmail, as the browser that is signed in to it sees it.
@@ -170,6 +173,15 @@ pub struct AntigravityTaskItem {
     /// The agent's own plan, when it keeps one.
     #[serde(default)]
     pub steps: Vec<TaskStep>,
+    /// When the work began, in Unix ms.
+    #[serde(default)]
+    pub started_at: Option<u64>,
+    /// Tokens read and written since then, without what came from the cache.
+    #[serde(default)]
+    pub tokens: Option<u64>,
+    /// How much the conversation holds by now, in tokens.
+    #[serde(default)]
+    pub context: Option<u64>,
     #[serde(default)]
     pub updated_at: u64,
 }
@@ -215,7 +227,7 @@ impl Default for BridgeState {
     }
 }
 
-fn now_ms() -> u64 {
+pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -511,13 +523,19 @@ fn handle_client(mut stream: TcpStream, app: AppHandle, state: Arc<BridgeState>)
                 return;
             };
             state.last_ext_seen_ms.store(now_ms(), Ordering::Relaxed);
-            if let Some(list) = req.downloads {
+            let browser = crate::origin::peer_of(&stream);
+            if let Some(mut list) = req.downloads {
+                list.iter_mut().for_each(|d| d.app = browser.clone());
                 if let Ok(mut dls) = state.downloads.lock() {
                     *dls = list.clone();
                 }
                 let _ = app.emit("chrome-downloads-changed", list);
             }
-            if let Some(done) = req.completed {
+            if let Some(mut done) = req.completed {
+                done.app = browser;
+                if done.state == "complete" {
+                    crate::downloads::remember(&done.path);
+                }
                 let _ = app.emit("chrome-download-completed", done);
             }
             write_response(&mut stream, "200 OK", r#"{"ok":true}"#, origin);
@@ -542,11 +560,7 @@ fn handle_client(mut stream: TcpStream, app: AppHandle, state: Arc<BridgeState>)
             };
             state.last_task_seen_ms.store(now_ms(), Ordering::Relaxed);
             if let Some(list) = req.tasks {
-                change_tasks(&app, |tasks| {
-                    // A script replaces its own tasks, not the detected ones.
-                    tasks.retain(|t| crate::agents::detected(&t.id));
-                    list.into_iter().for_each(|t| put_task(tasks, t));
-                });
+                change_tasks(&app, |tasks| replace_script_tasks(tasks, list));
             } else if let Some(single) = req.task {
                 upsert_task(&app, single);
             }
@@ -561,6 +575,11 @@ fn put_task(tasks: &mut Vec<AntigravityTaskItem>, mut task: AntigravityTaskItem)
         task.updated_at = now_ms();
     }
     let known = tasks.iter().position(|t| t.id == task.id);
+    // A script only says how far it is: its first word on a run starts the clock.
+    if task.started_at.is_none() {
+        let going = known.map(|i| &tasks[i]).filter(|t| t.status == "running");
+        task.started_at = going.and_then(|t| t.started_at).or(Some(task.updated_at));
+    }
     match (known, task.status.as_str()) {
         (Some(i), "cancelled") => drop(tasks.remove(i)),
         (Some(i), _) => tasks[i] = task,
@@ -570,6 +589,14 @@ fn put_task(tasks: &mut Vec<AntigravityTaskItem>, mut task: AntigravityTaskItem)
     // Running tasks first, and only a dozen in all.
     tasks.sort_by_key(|t| t.status != "running");
     tasks.truncate(12);
+}
+
+/// A script replaces its own tasks, not the detected ones. The ones it sends
+/// again are updated first, so their clocks keep running.
+fn replace_script_tasks(tasks: &mut Vec<AntigravityTaskItem>, list: Vec<AntigravityTaskItem>) {
+    let sent: Vec<String> = list.iter().map(|t| t.id.clone()).collect();
+    list.into_iter().for_each(|t| put_task(tasks, t));
+    tasks.retain(|t| crate::agents::detected(&t.id) || sent.contains(&t.id));
 }
 
 fn change_tasks(app: &AppHandle, change: impl FnOnce(&mut Vec<AntigravityTaskItem>)) {
@@ -724,6 +751,13 @@ pub fn get_antigravity_tasks(state: tauri::State<'_, Arc<BridgeState>>) -> Vec<A
     state.tasks.lock().map(|t| t.clone()).unwrap_or_default()
 }
 
+/// A step of a sample run, from Settings › Live Status. It goes the way real
+/// ones do, so it sits beside them.
+#[tauri::command]
+pub fn demo_task(app: AppHandle, task: AntigravityTaskItem) {
+    upsert_task(&app, task);
+}
+
 #[tauri::command]
 pub fn dismiss_antigravity_task(app: AppHandle, id: String) {
     remove_task(&app, &id);
@@ -748,6 +782,11 @@ mod tests {
         }
         assert_eq!(tasks.len(), 12);
         assert_eq!(tasks[0].id, "build", "a running task is never pushed out");
+        let began = tasks[0].started_at;
+        put_task(&mut tasks, AntigravityTaskItem { updated_at: u64::MAX, ..task("build", "running") });
+        assert!(began.is_some() && tasks[0].started_at == began, "an update doesn't restart its clock");
+        replace_script_tasks(&mut tasks, vec![AntigravityTaskItem { updated_at: u64::MAX, ..task("build", "running") }]);
+        assert!(tasks.len() == 1 && tasks[0].started_at == began, "nor does sending a whole list");
         put_task(&mut tasks, task("build", "cancelled"));
         assert!(tasks.iter().all(|t| t.id != "build"));
         put_task(&mut tasks, task("never-seen", "cancelled"));

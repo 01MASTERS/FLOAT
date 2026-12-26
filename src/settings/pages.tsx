@@ -13,7 +13,6 @@ import {
   RefreshCw,
   RotateCcw,
   Settings2,
-  Target,
   Trash2,
 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -57,13 +56,19 @@ import {
   GLASS_TINT_MAX,
   GLASS_TINT_MIN,
   loadSettings,
+  NAME_MAX,
   PILL_LENGTH_MAX,
   PILL_LENGTH_MIN,
   saveSettings,
   subscribeToSettings,
 } from "../services/settings";
+import { DemoKind, requestDemo } from "../services/demo";
+import type { MessageFrequency } from "../services/hello";
 import { snippetList, useSnippets } from "../activities/snippetsStore";
 import { isAppointment } from "../components/float/Widgets";
+import { GmailIcon } from "../components/float/AppIcon";
+import { AgentIcon, AgentId, agentOf, AgentPet } from "../components/float/AgentMark";
+import { Elapsed } from "../components/float/Elapsed";
 import { Field, Group, Popup, Row, Segmented, Slider, Switch } from "./controls";
 
 type Icon = React.ComponentType<{ size?: number; strokeWidth?: number; color?: string }>;
@@ -114,14 +119,19 @@ const GeneralPage: React.FC = () => {
   return (
     <>
       <Group>
+        <Row id="name" label="Your name" desc="FLOAT uses it to say hello. It stays on this PC">
+          <Field label="Your name" width={180} value={s.userName} placeholder="What should I call you?" onCommit={(userName) => update({ userName: userName.slice(0, NAME_MAX) })} />
+        </Row>
+      </Group>
+      <Group>
         <Row id="autostart" label="Open at login" desc="Start FLOAT when you sign in to Windows">
           <Switch label="Open at login" on={autostart} onChange={(on) => setAutostart(on).then(setAuto)} />
         </Row>
         <Row id="fullscreen" label="Hide in full screen" desc="Get out of the way of full-screen games, videos and presentations">
           <Switch label="Hide in full screen" on={s.hideInFullscreen} onChange={(hideInFullscreen) => update({ hideInFullscreen })} />
         </Row>
-        <Row id="downloads" label="Downloads and Nearby Share" desc="Show files as they finish downloading or arrive, with Open and Show in folder">
-          <Switch label="Downloads and Nearby Share" on={s.downloadAlerts} onChange={(downloadAlerts) => update({ downloadAlerts })} />
+        <Row id="downloads" label="Downloads and file progress" desc="When a download starts and finishes, with Open and Show in folder, Nearby Share, and files being copied, moved or extracted">
+          <Switch label="Downloads and file progress" on={s.downloadAlerts} onChange={(downloadAlerts) => update({ downloadAlerts })} />
         </Row>
       </Group>
       <YourData />
@@ -170,7 +180,7 @@ const YourData: React.FC = () => {
   const importAll = async () => {
     const path = await openDialog({ multiple: false, filters: [{ name: "FLOAT backup", extensions: ["json"] }] }).catch(() => null);
     if (!path || Array.isArray(path)) return;
-    const sure = await ask("This replaces your current tasks, notes, pinned snippets, focus history and settings with the ones in the backup. Today's data is kept in the daily backups.", {
+    const sure = await ask("This replaces your current tasks, notes, pinned snippets and settings with the ones in the backup. Today's data is kept in the daily backups.", {
       title: "Restore from this backup?",
       kind: "warning",
       okLabel: "Restore",
@@ -189,7 +199,7 @@ const YourData: React.FC = () => {
   };
 
   return (
-    <Group title="Your data" foot="Your tasks, notes, pinned snippets, focus history and settings are saved on this PC, with the previous version of each kept in case of a crash. FLOAT also keeps a daily backup of the last 7 days, all in its own folder. To keep a copy somewhere else, or move to another PC, use Export. Nothing leaves your PC.">
+    <Group title="Your data" foot="Your tasks, notes, pinned snippets and settings are saved on this PC, with the previous version of each kept in case of a crash. FLOAT also keeps a daily backup of the last 7 days, all in its own folder. To keep a copy somewhere else, or move to another PC, use Export. Nothing leaves your PC.">
       <Row id="export" label="Back up everything" desc={status ? <span className={`sw-status ${status.ok ? "ok" : "error"}`}>{status.text}</span> : "One file you can keep, or move to another PC"}>
         <button type="button" className="sw-btn" onClick={exportAll}>
           Export…
@@ -236,6 +246,9 @@ const IslandPage: React.FC = () => {
             onChange={(idleClock) => update({ idleClock })}
           />
         </Row>
+        <Row id="seconds" label="Show seconds" desc="In the island's time and the clock on Home">
+          <Switch label="Show seconds" on={s.showSeconds} onChange={(showSeconds) => update({ showSeconds })} />
+        </Row>
         <Row id="width" label="Activity width" desc="How wide the island grows for music, timers and alerts">
           <Slider label="Activity width" min={PILL_LENGTH_MIN} max={PILL_LENGTH_MAX} value={s.pillLength} onChange={(pillLength) => update({ pillLength })} left="Narrow" right="Wide" />
         </Row>
@@ -252,6 +265,13 @@ const IslandPage: React.FC = () => {
       </Group>
     </>
   );
+};
+
+const MESSAGE_NOTE: Record<MessageFrequency, string> = {
+  off: "FLOAT keeps to itself",
+  hello: "At start, when you come back, and on holidays",
+  few: "Hellos, and a word every three hours or so",
+  hourly: "Hellos, and a word about once an hour",
 };
 
 const AppearancePage: React.FC = () => {
@@ -277,6 +297,24 @@ const AppearancePage: React.FC = () => {
       <Group title="Music">
         <Row id="waves" label="Music waves" desc="Glowing waves behind the player that move with the music">
           <Switch label="Music waves" on={s.musicWaves} onChange={(musicWaves) => update({ musicWaves })} />
+        </Row>
+      </Group>
+      <Group title="Personality">
+        <Row id="christmas" label="Christmas snow" desc="Soft snow on the island and a few small trees, from December 15 to January 1">
+          <Switch label="Christmas snow" on={s.christmasTheme} onChange={(christmasTheme) => update({ christmasTheme })} />
+        </Row>
+        <Row id="messages" label="Friendly messages" desc={MESSAGE_NOTE[s.messageFrequency]}>
+          {s.messageFrequency !== "off" && (
+            <button type="button" className="sw-btn" onClick={() => requestDemo("message")}>
+              Show one
+            </button>
+          )}
+          <Popup
+            label="Friendly messages"
+            value={s.messageFrequency}
+            options={[["off", "Off"], ["hello", "Only hellos"], ["few", "A few a day"], ["hourly", "Every hour"]] as const}
+            onChange={(messageFrequency) => update({ messageFrequency })}
+          />
         </Row>
       </Group>
     </>
@@ -434,24 +472,6 @@ const KeyboardPage: React.FC = () => {
   );
 };
 
-const FocusPage: React.FC = () => {
-  const [s, update] = useSettings();
-  return (
-    <>
-      <Group foot="Calls always come through.">
-        <Row id="focus-notifs" label="Notifications while focusing" desc="Hold: no banners, and a summary when the session ends. Quiet: only the unread dot">
-          <Popup label="Notifications while focusing" value={s.focusNotifications} options={[["hold", "Hold and summarise"], ["quiet", "Quiet"]] as const} onChange={(focusNotifications) => update({ focusNotifications })} />
-        </Row>
-      </Group>
-      <Group title="Meetings">
-        <Row id="meetings" label="Meeting countdown" desc="Your next meeting in the island 10 minutes before, with Join for Teams, Zoom and Meet. A meeting starting pauses your focus session">
-          <Switch label="Meeting countdown" on={s.meetingAlerts} onChange={(meetingAlerts) => update({ meetingAlerts })} />
-        </Row>
-      </Group>
-    </>
-  );
-};
-
 const NotificationsPage: React.FC = () => {
   const [s, update] = useSettings();
   return (
@@ -465,6 +485,11 @@ const NotificationsPage: React.FC = () => {
         </Row>
         <Row id="notif-content" label="Show message text" desc="Off: only the app's name" disabled={!s.notificationPresence || !s.notificationPreview}>
           <Switch label="Show message text" on={s.notificationContent} disabled={!s.notificationPresence || !s.notificationPreview} onChange={(notificationContent) => update({ notificationContent })} />
+        </Row>
+      </Group>
+      <Group>
+        <Row id="notif-list" label="Activity tab" desc="Notifications, Gmail and files each on their own tab, or all in one list">
+          <Segmented value={s.singleActivityList ? "one" : "tabs"} options={[["tabs", "Separate tabs"], ["one", "One list"]] as const} onChange={(v) => update({ singleActivityList: v === "one" })} />
         </Row>
       </Group>
       <Group>
@@ -563,6 +588,9 @@ const CalendarPage: React.FC = () => {
         <Row id="calendar" label="Calendar link" desc={<CalendarStatus url={s.calendarUrl} />}>
           <Field label="Calendar link" value={s.calendarUrl} placeholder="https://…/basic.ics" onCommit={(calendarUrl) => update({ calendarUrl })} />
         </Row>
+        <Row id="meetings" label="Meeting countdown" desc="Your next meeting in the island 10 minutes before, with Join for Teams, Zoom and Meet">
+          <Switch label="Meeting countdown" on={s.meetingAlerts} onChange={(meetingAlerts) => update({ meetingAlerts })} />
+        </Row>
       </Group>
       <Group title="Weather" foot="Sends only your city name to open-meteo.com.">
         <Row id="weather" label="Show weather on Home">
@@ -591,7 +619,7 @@ const PrivacyPage: React.FC = () => {
   const [s, update] = useSettings();
   return (
     <>
-      <Group foot="Everything else (search, clipboard, tasks, notes, focus, Copy Text) works only on your PC. FLOAT has no account and no analytics.">
+      <Group foot="Everything else (search, clipboard, tasks, notes, Copy Text) works only on your PC. FLOAT has no account and no analytics.">
         <Row id="p-weather" label="Weather" desc="Your city name, to open-meteo.com">
           <Switch label="Weather" on={s.weatherEnabled} onChange={(weatherEnabled) => update({ weatherEnabled })} />
         </Row>
@@ -683,7 +711,7 @@ async function copyDiagnostics(): Promise<void> {
   const ui = [
     `Screen: ${screen.width}x${screen.height} @ ${Math.round(devicePixelRatio * 100)}%, language ${navigator.language}`,
     `Island: ${s.islandShape}, ${s.visualStyle}, idle ${s.idleBehavior}, hover ${s.openOnHover ? s.hoverDelay : "off"}`,
-    `Notifications: ${s.notificationPresence ? "on" : "off"}, focus ${s.focusNotifications}`,
+    `Notifications: ${s.notificationPresence ? "on" : "off"}`,
     `Online features: weather ${s.weatherEnabled ? "on" : "off"}, calendar ${s.calendarUrl ? "linked" : "none"}, lyrics ${s.syncedLyrics ? "on" : "off"}, update check ${s.autoUpdateCheck ? "on" : "off"}`,
     `Changed shortcuts: ${Object.keys(s.shortcuts).join(", ") || "none"}`,
   ].join("\n");
@@ -694,6 +722,23 @@ async function copyDiagnostics(): Promise<void> {
 const SetupBadge: React.FC<{ ok: boolean; label?: string }> = ({ ok, label }) => (
   <span className={`sw-status ${ok ? "ok" : ""}`} style={{ marginRight: 8, whiteSpace: "nowrap" }}>
     {label ?? (ok ? "Connected" : "Pending")}
+  </span>
+);
+
+/** An agent's name with its own mark. */
+const AgentLabel: React.FC<{ agent: AgentId; children: React.ReactNode }> = ({ agent, children }) => (
+  <span className={`sw-agent agent-${agent}`}>
+    <span className="sw-agent-tile">
+      <AgentIcon agent={agent} size={15} />
+    </span>
+    {children}
+  </span>
+);
+
+const GmailLabel: React.FC = () => (
+  <span className="sw-agent">
+    <GmailIcon size={18} />
+    Gmail
   </span>
 );
 
@@ -828,7 +873,7 @@ const SetupGuidePage: React.FC = () => {
         </Row>
         <Row
           id="setup-gmail-status"
-          label="Gmail"
+          label={<GmailLabel />}
           desc={
             <SetupBadge
               ok={Boolean(mail?.signedIn)}
@@ -850,7 +895,7 @@ const SetupGuidePage: React.FC = () => {
       >
         <Row
           id="setup-agy-status"
-          label="Antigravity"
+          label={<AgentLabel agent="antigravity">Antigravity</AgentLabel>}
           desc={
             <SetupBadge
               ok={Boolean(bridge?.antigravityFound)}
@@ -860,7 +905,7 @@ const SetupGuidePage: React.FC = () => {
         />
         <Row
           id="setup-claude-status"
-          label="Claude Code"
+          label={<AgentLabel agent="claude">Claude Code</AgentLabel>}
           desc={
             <SetupBadge
               ok={Boolean(bridge?.claudeFound)}
@@ -870,7 +915,7 @@ const SetupGuidePage: React.FC = () => {
         />
         <Row
           id="setup-build-cmd"
-          label="Your own builds"
+          label={<AgentLabel agent="build">Your own builds</AgentLabel>}
           desc={bridge?.lastTaskSeenMs ? "Receiving updates from your scripts" : "Optional: report progress from any script"}
         >
           <button
@@ -907,6 +952,16 @@ const SetupGuidePage: React.FC = () => {
   );
 };
 
+const DemoButtons: React.FC<{ kinds: [DemoKind, string][] }> = ({ kinds }) => (
+  <span style={{ display: "flex", gap: 6 }}>
+    {kinds.map(([kind, label]) => (
+      <button key={kind} type="button" className="sw-btn" onClick={() => requestDemo(kind)}>
+        {label}
+      </button>
+    ))}
+  </span>
+);
+
 /** Every live feature and what it is doing right now. */
 const LiveStatusPage: React.FC = () => {
   const [s] = useSettings();
@@ -933,13 +988,13 @@ const LiveStatusPage: React.FC = () => {
     };
   }, []);
 
-  const agentRow = (id: string, label: string, prefix: string, found: boolean | undefined) => {
-    const mine = tasks.filter((t) => t.id.startsWith(prefix));
+  const agentRow = (id: string, label: string, agent: AgentId, found: boolean | undefined) => {
+    const mine = tasks.filter((t) => agentOf(t.id) === agent);
     const running = mine.filter((t) => t.status === "running");
     return (
       <Row
         id={id}
-        label={label}
+        label={<AgentLabel agent={agent}>{label}</AgentLabel>}
         desc={
           <SetupBadge
             ok={Boolean(found)}
@@ -951,25 +1006,36 @@ const LiveStatusPage: React.FC = () => {
           {running.map((t) => (
             <span key={t.id} title={t.detail ?? undefined}>
               {t.steps.length > 0 && `Step ${Math.min(t.steps.length, t.steps.filter((x) => x.status === "completed").length + 1)} of ${t.steps.length} · `}
+              <Elapsed since={t.startedAt} />
+              {t.startedAt !== null && " · "}
               {t.title}
             </span>
           ))}
         </span>
+        {running.length > 0 && <AgentPet agent={agent} height={24} />}
       </Row>
     );
   };
   const linked = Boolean(bridge?.extensionConnected);
   const active = downloads.filter((d) => d.state === "in_progress" || d.state === "paused");
-  const ownBuilds = tasks.filter((t) => t.status === "running" && !/^(claude|agy):/.test(t.id));
+  const ownBuilds = tasks.filter((t) => t.status === "running" && agentOf(t.id) === "build");
 
   return (
     <>
+      <Group title="Try it" foot="Plays a sample on the island with made-up work, to see how each one looks. The download leaves a small text file in Downloads, so you can try Open. To test the real thing, copy a big folder or download a file.">
+        <Row id="try-agents" label="Agents and builds" desc="About 12 seconds: four steps, then done">
+          <DemoButtons kinds={[["claude", "Claude"], ["antigravity", "Antigravity"], ["build", "Build"]]} />
+        </Row>
+        <Row id="try-files" label="Downloads and files" desc="About 10 seconds each, from start to finish">
+          <DemoButtons kinds={[["download", "Download"], ["extract", "Extract"], ["copy", "Copy"], ["move", "Move"]]} />
+        </Row>
+      </Group>
       <Group title="Agents & Builds" foot="Their steps are in the island's Agents tab.">
-        {agentRow("live-claude", "Claude Code", "claude:", bridge?.claudeFound)}
-        {agentRow("live-agy", "Antigravity", "agy:", bridge?.antigravityFound)}
+        {agentRow("live-claude", "Claude Code", "claude", bridge?.claudeFound)}
+        {agentRow("live-agy", "Antigravity", "antigravity", bridge?.antigravityFound)}
         <Row
           id="live-builds"
-          label="Your own builds"
+          label={<AgentLabel agent="build">Your own builds</AgentLabel>}
           desc={
             <SetupBadge
               ok={ownBuilds.length > 0}
@@ -1005,7 +1071,7 @@ const LiveStatusPage: React.FC = () => {
         />
         <Row
           id="live-mail"
-          label="Gmail"
+          label={<GmailLabel />}
           desc={
             <SetupBadge
               ok={linked && Boolean(mail?.signedIn)}
@@ -1049,18 +1115,18 @@ const AboutPage: React.FC = () => {
             <button type="button" className="sw-btn primary" onClick={() => emit("open-whats-new").catch(() => {})}>
               Open in island
             </button>
-            <button type="button" className="sw-btn" onClick={link(`https://github.com/Sahaj1207/FLOAT/releases/tag/v${version}`)}>
+            <button type="button" className="sw-btn" onClick={link(`https://github.com/01MASTERS/FLOAT/releases/tag/v${version}`)}>
               GitHub…
             </button>
           </span>
         </Row>
         <Row id="a-source" label="Source code" desc="Free and open source on GitHub">
-          <button type="button" className="sw-btn" onClick={link("https://github.com/Sahaj1207/FLOAT")}>
+          <button type="button" className="sw-btn" onClick={link("https://github.com/01MASTERS/FLOAT")}>
             GitHub…
           </button>
         </Row>
         <Row id="a-feedback" label="Feedback and bugs">
-          <button type="button" className="sw-btn" onClick={link("https://github.com/Sahaj1207/FLOAT/issues")}>
+          <button type="button" className="sw-btn" onClick={link("https://github.com/01MASTERS/FLOAT/issues")}>
             Report…
           </button>
         </Row>
@@ -1108,21 +1174,20 @@ const AboutPage: React.FC = () => {
 
 export const SECTIONS: Section[][] = [
   [
-    { id: "general", title: "General", blurb: "Startup, your data and backups.", Icon: Settings2, tile: ["#9a9aa1", "#6e6e75"], Page: GeneralPage, rows: [["autostart", "Open at login", "startup boot launch"], ["fullscreen", "Hide in full screen", "games"], ["downloads", "Downloads and Nearby Share"], ["export", "Back up everything", "export backup save data"], ["import", "Restore from a backup", "import restore"], ["backups", "Daily backups", "backup folder"], ["reset", "Reset all settings", "defaults"]] },
+    { id: "general", title: "General", blurb: "Your name, startup, your data and backups.", Icon: Settings2, tile: ["#9a9aa1", "#6e6e75"], Page: GeneralPage, rows: [["name", "Your name", "user hello greeting call me"], ["autostart", "Open at login", "startup boot launch"], ["fullscreen", "Hide in full screen", "games"], ["downloads", "Downloads and file progress", "nearby share copy move extract zip"], ["export", "Back up everything", "export backup save data"], ["import", "Restore from a backup", "import restore"], ["backups", "Daily backups", "backup folder"], ["reset", "Reset all settings", "defaults"]] },
     { id: "setup", title: "Setup Guide", blurb: "Permissions, the browser extension and your AI agents.", Icon: Compass, tile: ["#30d158", "#1f9d45"], Page: SetupGuidePage, rows: [["setup-win-notifs", "Windows permissions"], ["setup-ext-files", "Get the Chrome extension", "companion install download"], ["setup-ext-status", "Chrome extension link", "connected"], ["setup-gmail-status", "Gmail", "unread mail"], ["setup-agy-status", "Antigravity tasks", "ai agent"], ["setup-claude-status", "Claude Code tasks", "ai agent"], ["setup-build-cmd", "Your own builds", "script progress"], ["setup-cal", "Calendar setup"], ["setup-wx", "Weather setup"]] },
-    { id: "status", title: "Live Status", blurb: "What each live feature is doing right now.", Icon: Activity, tile: ["#ff9f0a", "#ff6b00"], Page: LiveStatusPage, rows: [["live-claude", "Claude Code status", "ai agent running build"], ["live-agy", "Antigravity status", "ai agent running build"], ["live-builds", "Your own builds status"], ["live-ext", "Extension status", "chrome linked"], ["live-media", "Media tabs"], ["live-downloads", "Downloads status"], ["live-mail", "Gmail status"], ["live-notifs", "Notifications status"]] },
-    { id: "island", title: "Island", blurb: "Its shape, size and motion.", Icon: IslandGlyph, tile: ["#3a3a3c", "#000000"], Page: IslandPage, rows: [["shape", "Shape", "notch pill"], ["idle", "When idle", "orb"], ["autohide", "Auto-hide pill", "hide top center reveal always visible"], ["clock", "Show the time", "clock date"], ["width", "Activity width", "size"], ["orb", "Orb size"], ["animation", "Animation", "spring motion"]] },
-    { id: "appearance", title: "Appearance", blurb: "Black, glass and music waves.", Icon: Palette, tile: ["#5e9bff", "#2a5cff"], Page: AppearancePage, rows: [["style", "Style", "glass black auto"], ["tint", "Glass tint", "transparency"], ["waves", "Music waves", "visualizer glow"]] },
+    { id: "status", title: "Live Status", blurb: "What each live feature is doing right now.", Icon: Activity, tile: ["#ff9f0a", "#ff6b00"], Page: LiveStatusPage, rows: [["try-agents", "Try agents and builds", "sample demo test mock preview"], ["try-files", "Try downloads and files", "sample demo test mock preview zip copy move"], ["live-claude", "Claude Code status", "ai agent running build"], ["live-agy", "Antigravity status", "ai agent running build"], ["live-builds", "Your own builds status"], ["live-ext", "Extension status", "chrome linked"], ["live-media", "Media tabs"], ["live-downloads", "Downloads status"], ["live-mail", "Gmail status"], ["live-notifs", "Notifications status"]] },
+    { id: "island", title: "Island", blurb: "Its shape, size and motion.", Icon: IslandGlyph, tile: ["#3a3a3c", "#000000"], Page: IslandPage, rows: [["shape", "Shape", "notch pill"], ["idle", "When idle", "orb"], ["autohide", "Auto-hide pill", "hide top center reveal always visible"], ["clock", "Show the time", "clock date"], ["seconds", "Show seconds", "clock time"], ["width", "Activity width", "size"], ["orb", "Orb size"], ["animation", "Animation", "spring motion"]] },
+    { id: "appearance", title: "Appearance", blurb: "Black, glass, music waves and a bit of fun.", Icon: Palette, tile: ["#5e9bff", "#2a5cff"], Page: AppearancePage, rows: [["style", "Style", "glass black auto"], ["tint", "Glass tint", "transparency"], ["waves", "Music waves", "visualizer glow"], ["christmas", "Christmas snow", "holiday tree winter festive theme"], ["messages", "Friendly messages", "hello greeting startup fun frequency how often reminders"]] },
   ],
   [
     { id: "mouse", title: "Mouse & Touch", blurb: "Hover, scroll, click and touch.", Icon: MousePointer2, tile: ["#4fb3ff", "#0a84ff"], Page: MousePage, rows: [["hover", "Open on hover"], ["delay", "Hover delay"], ["scroll", "Scroll for volume"], ["skip", "Swipe sideways to skip", "track"], ["middle", "Middle-click to play or pause"]] },
     { id: "keyboard", title: "Keyboard", blurb: "Shortcuts that work from anywhere.", Icon: Keyboard, tile: ["#a3a3aa", "#76767d"], Page: KeyboardPage, rows: [["key-open", "Open FLOAT shortcut", "hotkey"], ["key-search", "Search shortcut", "hotkey"], ["key-paste", "Paste shortcut", "hotkey clipboard"], ["key-text", "Copy Text shortcut", "hotkey ocr"], ["key-mic", "Mute microphone shortcut", "hotkey mic"]] },
   ],
   [
-    { id: "focus", title: "Focus", blurb: "Focus sessions and meetings.", Icon: Target, tile: ["#a78bfa", "#6d48e8"], Page: FocusPage, rows: [["focus-notifs", "Notifications while focusing", "hold quiet"], ["meetings", "Meeting countdown", "calendar join"]] },
-    { id: "notifications", title: "Notifications", blurb: "Banners and the unread dot.", Icon: Bell, tile: ["#ff6961", "#ff3b30"], Page: NotificationsPage, rows: [["notif-presence", "Show notifications"], ["notif-preview", "Preview banners"], ["notif-content", "Show message text", "privacy"], ["notif-windows", "Windows notification settings", "do not disturb"]] },
+    { id: "notifications", title: "Notifications", blurb: "Banners and the unread dot.", Icon: Bell, tile: ["#ff6961", "#ff3b30"], Page: NotificationsPage, rows: [["notif-presence", "Show notifications"], ["notif-preview", "Preview banners"], ["notif-content", "Show message text", "privacy"], ["notif-list", "Activity tab", "separate tabs single combined list gmail downloads"], ["notif-windows", "Windows notification settings", "do not disturb"]] },
     { id: "clipboard", title: "Clipboard", blurb: "History and pinned snippets.", Icon: ClipboardList, tile: ["#ffb340", "#ff9500"], Page: ClipboardPage, rows: [["clip-history", "Clipboard history"], ["clip-clear", "Clear history"], ["snippet-add", "Pinned snippets", "pin paste"]] },
-    { id: "calendar", title: "Calendar & Weather", blurb: "Your next meeting and the weather on Home.", Icon: CalendarDays, tile: ["#ff6961", "#e0352b"], Page: CalendarPage, rows: [["calendar", "Calendar link", "ics google outlook"], ["weather", "Show weather"], ["city", "City"], ["units", "Units", "celsius fahrenheit"]] },
+    { id: "calendar", title: "Calendar & Weather", blurb: "Your next meeting and the weather on Home.", Icon: CalendarDays, tile: ["#ff6961", "#e0352b"], Page: CalendarPage, rows: [["calendar", "Calendar link", "ics google outlook"], ["meetings", "Meeting countdown", "join teams zoom meet"], ["weather", "Show weather"], ["city", "City"], ["units", "Units", "celsius fahrenheit"]] },
   ],
   [
     { id: "privacy", title: "Privacy", blurb: "What stays on your PC, and what doesn't.", Icon: Hand, tile: ["#5ea9ff", "#1f6fff"], Page: PrivacyPage, rows: [["p-weather", "Weather privacy"], ["p-lyrics", "Synced lyrics"], ["p-updates", "Update check"], ["p-calendar", "Calendar privacy"]] },

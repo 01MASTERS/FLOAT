@@ -6,7 +6,7 @@ FLOAT is a lightweight MacBook-style notch for Windows. It hangs from the top of
 
 ## FLOAT v3.1.0
 
-The time (and date) on the idle island, and FLOAT's own icon. Plus, from 3.0: a new Settings window, your data saved with daily backups and export, a What's new card after updates, Copy diagnostics, and a lighter, sturdier island. Plus, from 2.3: Clipboard superpowers (paste history and pinned snippets anywhere with Ctrl+Alt+V), mic mute, earbud battery, Quick Notes and commands in search. Plus, from 2.2: Focus Sessions that turn the island into your current task, a meeting countdown with Join, and Copy Text from Anything (Live Text for Windows). Plus, from 2.1: search apps, files and settings right from the island, a detached pill shape, download and call activities, mouse and touch controls, and updates from inside the app. See [CHANGELOG.md](CHANGELOG.md) for everything that changed.
+The time (and date) on the idle island, and FLOAT's own icon. Plus, from 3.0: a new Settings window, your data saved with daily backups and export, a What's new card after updates, Copy diagnostics, and a lighter, sturdier island. Plus, from 2.3: Clipboard superpowers (paste history and pinned snippets anywhere with Ctrl+Alt+V), mic mute, earbud battery, Quick Notes and commands in search. Plus, from 2.2: a meeting countdown with Join, and Copy Text from Anything (Live Text for Windows). Plus, from 2.1: search apps, files and settings right from the island, a detached pill shape, download and call activities, mouse and touch controls, and updates from inside the app. See [CHANGELOG.md](CHANGELOG.md) for everything that changed.
 
 ---
 
@@ -50,7 +50,9 @@ The time (and date) on the idle island, and FLOAT's own icon. Plus, from 3.0: a 
 - **Timer & Stopwatch**: Type any duration into the big readout or tap a preset; it counts down live in the notch and chimes when done.
 - **File Shelf**: Drag files onto the notch to park them, then drag them out into any app later.
 - **Clipboard History**: Recent copied text and images, one click to copy again. In memory only; content apps mark as private (passwords) is never kept.
-- **Control Center**: Wi-Fi and Bluetooth toggles, a list of nearby Wi-Fi networks to join (with an inline password prompt), paired Bluetooth devices to connect or disconnect with one click, volume and brightness sliders, battery and Focus status.
+- **Control Center**: Wi-Fi and Bluetooth toggles, a list of nearby Wi-Fi networks to join (with an inline password prompt), paired Bluetooth devices to connect or disconnect with one click, where sound plays, volume and brightness sliders (the panel steps aside while you dim), battery and Focus status. Click CPU or RAM for Task Manager.
+- **File Progress**: Explorer copies, moves and extractions, and 7-Zip and WinRAR jobs, with percentage and time left.
+- **Christmas Snow & Holidays**: Soft snow and a few small trees from December 15 to January 1 (optional), and a word on holidays through the year.
 - **System Live Activities**: Volume and brightness HUDs for the hardware keys, charging and low-battery alerts, Bluetooth devices connecting, Focus turning on or off, and Mac-style green/orange dots while the camera or microphone is in use.
 - **Synced Lyrics (opt-in)**: The current lyric line under the playing track, from LRCLIB.
 - **Persistent User Preferences**: Local persistence for transparency, pill length, orb size, idle behavior, and privacy toggles.
@@ -106,11 +108,9 @@ All screenshots use demo content.
 
 ![Paste from clipboard history or a pinned snippet](assets/screenshots/paste.png)
 
-### Tasks, Focus and Controls
+### Tasks and Controls
 
 ![Tasks](assets/screenshots/panel-tasks.png)
-
-![Focus Sessions](assets/screenshots/panel-focus.png)
 
 ![Controls: Wi-Fi, Bluetooth, volume, brightness and battery](assets/screenshots/panel-controls.png)
 
@@ -155,7 +155,7 @@ All screenshots use demo content.
 
 ### For Users
 
-Download from the [Releases](https://github.com/Sahaj1207/FLOAT/releases/latest) page:
+Download from the [Releases](https://github.com/01MASTERS/FLOAT/releases/latest) page:
 
 - **Setup program (recommended)**: run `FLOAT_<version>_x64-setup.exe`.
 - **MSIX package**: `FLOAT.msix` needs FLOAT's certificate trusted once before it will install on a new PC.
@@ -169,7 +169,7 @@ Step-by-step instructions for both are in [docs/INSTALL.md](docs/INSTALL.md).
 Clone the repository and build from source:
 
 ```bash
-git clone https://github.com/Sahaj1207/FLOAT.git
+git clone https://github.com/01MASTERS/FLOAT.git
 cd FLOAT
 ```
 
@@ -276,7 +276,7 @@ FLOAT/
 
 ## 📦 Project Status
 
-**FLOAT v3.3.0** adds an Agents tab with live checklists, an extension that needs no pairing, downloads you can pause, in-place Bluetooth pairing and a setup guide inside the installer, on top of 3.2's Chrome extension for tabs, live streams and downloads, Gmail, Antigravity tasks, one-tap Bluetooth, an auto-hiding pill and a Setup Guide, 3.1's time on the idle island and new icon, and 3.0, which added a Settings window, data backups with export and import, What's new after updates and Copy diagnostics, on top of 2.3's Clipboard superpowers, mic mute, earbud battery, Quick Notes and commands in search, 2.2's Focus Sessions, the meeting countdown and Copy Text from Anything, and 2.1's search, island shape, downloads and calls, mouse and touch settings, and in-app updates (Settings › Updates). Install the MSIX for the full experience: launch at startup, instant notifications and Wi-Fi/Bluetooth toggles need the packaged app.
+**FLOAT v3.3.0** adds an Agents tab with live checklists, an extension that needs no pairing, downloads you can pause, in-place Bluetooth pairing and a setup guide inside the installer, on top of 3.2's Chrome extension for tabs, live streams and downloads, Gmail, Antigravity tasks, one-tap Bluetooth, an auto-hiding pill and a Setup Guide, 3.1's time on the idle island and new icon, and 3.0, which added a Settings window, data backups with export and import, What's new after updates and Copy diagnostics, on top of 2.3's Clipboard superpowers, mic mute, earbud battery, Quick Notes and commands in search, 2.2's meeting countdown and Copy Text from Anything, and 2.1's search, island shape, downloads and calls, mouse and touch settings, and in-app updates (Settings › Updates). Install the MSIX for the full experience: launch at startup, instant notifications and Wi-Fi/Bluetooth toggles need the packaged app.
 
 Glass needs Windows 11; on Windows 10 the island falls back to a solid tint.
 

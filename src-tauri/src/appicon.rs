@@ -152,3 +152,12 @@ pub async fn get_app_icon(app_id: String) -> Option<String> {
     }
     icon
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn renders_a_program_by_its_path() {
+        let explorer = format!(r"{}\explorer.exe", std::env::var("WINDIR").unwrap());
+        assert!(super::render_icon(&explorer).is_some());
+    }
+}

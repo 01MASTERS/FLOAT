@@ -356,10 +356,34 @@ export interface DownloadPayload {
   name: string;
   path: string;
   size: number;
+  /** The browser it came from, as a path. */
+  app: string | null;
 }
 
 export async function subscribeToDownloads(callback: (payload: DownloadPayload) => void): Promise<UnlistenFn> {
   return await listen<DownloadPayload>("download-finished", (event) => callback(event.payload));
+}
+
+/** A browser began a download; the name is "" until it is known. */
+export async function subscribeToDownloadStarted(
+  callback: (download: { name: string; app: string | null }) => void
+): Promise<UnlistenFn> {
+  return await listen<{ name: string; app: string | null }>("download-started", (event) => callback(event.payload));
+}
+
+/** Files being copied, moved, extracted... as Explorer, 7-Zip and WinRAR report it. */
+export interface FileOp {
+  id: string;
+  kind: "copy" | "move" | "delete" | "extract" | "compress" | "other";
+  title: string;
+  percent: number | null;
+  left: string | null;
+  /** The program doing it, as a path. */
+  app: string;
+}
+
+export async function subscribeToFileOps(callback: (ops: FileOp[]) => void): Promise<UnlistenFn> {
+  return await listen<FileOp[]>("file-ops-changed", (event) => callback(event.payload));
 }
 
 export async function setDownloadAlerts(enabled: boolean): Promise<void> {
@@ -505,6 +529,9 @@ export interface PrivacyState {
   /** Name of an app using the microphone / camera, or null. */
   microphone: string | null;
   camera: string | null;
+  /** The same apps, for their icons. */
+  microphoneApp?: string | null;
+  cameraApp?: string | null;
 }
 
 export async function getPrivacyState(): Promise<PrivacyState> {
@@ -603,6 +630,68 @@ export async function subscribeToAudioDevice(
   return await listen<AudioDevicePayload>("audio-device-changed", (event) => callback(event.payload));
 }
 
+export interface AudioOutput {
+  id: string;
+  name: string;
+  isDefault: boolean;
+}
+
+/** Speakers, headphones and displays that can play sound right now. */
+export async function getAudioOutputs(): Promise<AudioOutput[]> {
+  try {
+    return await invoke<AudioOutput[]>("audio_outputs");
+  } catch {
+    return [];
+  }
+}
+
+/** Play everything through this device, like picking it in the system tray. */
+export async function setAudioOutput(id: string): Promise<AudioOutput[]> {
+  return await invoke<AudioOutput[]>("set_audio_output", { id });
+}
+
+export interface MixerApp {
+  /** The program's path (which also gets its icon), or "system". */
+  id: string;
+  name: string;
+  /** 0..1 */
+  level: number;
+  muted: boolean;
+}
+
+/** The volume of each app that can make sound right now. */
+export async function getAudioMixer(): Promise<MixerApp[]> {
+  try {
+    return await invoke<MixerApp[]>("audio_mixer");
+  } catch {
+    return [];
+  }
+}
+
+export async function setAppVolume(id: string, change: { level?: number; muted?: boolean }): Promise<void> {
+  await invoke("set_app_volume", { id, ...change }).catch((e) => console.error("setAppVolume failed:", e));
+}
+
+export interface SpatialFormat {
+  /** "" for off. */
+  id: string;
+  name: string;
+  isActive: boolean;
+}
+
+/** Spatial sound on the current device; empty when it has none. */
+export async function getSpatialFormats(): Promise<SpatialFormat[]> {
+  try {
+    return await invoke<SpatialFormat[]>("spatial_formats");
+  } catch {
+    return [];
+  }
+}
+
+export async function setSpatialFormat(id: string): Promise<SpatialFormat[]> {
+  return await invoke<SpatialFormat[]>("set_spatial_format", { id });
+}
+
 export interface WifiNetwork {
   ssid: string;
   /** 0..5 */
@@ -639,7 +728,7 @@ export interface NearbyBluetoothDevice {
   name: string;
 }
 
-export type SystemCommand = "lock" | "sleep" | "restart" | "shutdown" | "signout" | "dark" | "light" | "recyclebin" | "mic";
+export type SystemCommand = "lock" | "sleep" | "restart" | "shutdown" | "signout" | "dark" | "light" | "recyclebin" | "mic" | "taskmanager";
 
 /** Run one of the fixed system commands search offers. */
 export async function runSystemCommand(name: SystemCommand): Promise<void> {
@@ -664,17 +753,36 @@ export async function getBluetoothDevices(): Promise<BluetoothDeviceInfo[]> {
   }
 }
 
+export interface BluetoothAttempt {
+  name: string;
+  state: "connecting" | "connected" | "failed";
+}
+const btAttempts = new Set<(attempt: BluetoothAttempt) => void>();
+
+/** Follows connections started from FLOAT, which can take over ten seconds. */
+export function subscribeToBluetoothAttempts(callback: (attempt: BluetoothAttempt) => void): () => void {
+  btAttempts.add(callback);
+  return () => {
+    btAttempts.delete(callback);
+  };
+}
+
 /** Connect or disconnect a paired Bluetooth device natively in-place. */
 export async function bluetoothSetConnected(
   address: string,
   name: string,
   connect: boolean
 ): Promise<BluetoothDeviceInfo[]> {
-  return await invoke<BluetoothDeviceInfo[]>("bluetooth_set_connected", {
-    address,
-    name,
-    connect,
-  });
+  const report = (state: BluetoothAttempt["state"]) => connect && btAttempts.forEach((l) => l({ name, state }));
+  report("connecting");
+  try {
+    const devices = await invoke<BluetoothDeviceInfo[]>("bluetooth_set_connected", { address, name, connect });
+    report("connected");
+    return devices;
+  } catch (e) {
+    report("failed");
+    throw e;
+  }
 }
 
 /** Devices in pairing mode nearby; takes up to half a minute. */
@@ -685,6 +793,15 @@ export async function getNearbyBluetooth(): Promise<NearbyBluetoothDevice[]> {
 /** Pair a nearby device. Rejects with "needs-code" when it asks for one. */
 export async function pairBluetooth(id: string): Promise<BluetoothDeviceInfo[]> {
   return await invoke<BluetoothDeviceInfo[]>("bluetooth_pair", { id });
+}
+
+/** Ms since the mouse or keyboard was last used; null while the PC is locked. */
+export async function getUserIdle(): Promise<number | null> {
+  try {
+    return await invoke<number | null>("user_idle_ms");
+  } catch {
+    return null;
+  }
 }
 
 export type SettingsPage =
@@ -1089,6 +1206,8 @@ export interface NotificationItem {
   iconUrl?: string;
   isRead?: boolean;
   launchArgs?: string;
+  /** It came with a reply box, as WhatsApp's do. */
+  canReply?: boolean;
 }
 
 export interface NotificationPresencePayload {
@@ -1118,6 +1237,11 @@ export async function removeNotification(id: number): Promise<void> {
   } catch (e) {
     console.error("removeNotification failed:", e);
   }
+}
+
+/** Answer a notification from here; its app sends the message. Rejects with why it couldn't. */
+export async function replyToNotification(item: NotificationItem, text: string): Promise<void> {
+  await invoke("reply_to_notification", { id: item.id, appId: item.appId ?? "", appName: item.appName, text });
 }
 
 export async function clearAllNotifications(): Promise<void> {
@@ -1264,6 +1388,8 @@ export interface ChromeDownloadItem {
   speedBps: number;
   etaSec: number | null;
   state: "in_progress" | "paused" | "complete" | "interrupted";
+  /** The browser, as a path. */
+  app?: string | null;
 }
 
 export interface AntigravityTaskItem {
@@ -1274,6 +1400,12 @@ export interface AntigravityTaskItem {
   detail: string | null;
   /** The agent's own checklist; empty when it keeps none. */
   steps: TaskStep[];
+  /** When you asked for it, in Unix ms. */
+  startedAt: number | null;
+  /** Tokens read and written since then, without what came from the cache. */
+  tokens?: number | null;
+  /** How much the conversation holds by now, in tokens. */
+  context?: number | null;
   updatedAt: number;
 }
 

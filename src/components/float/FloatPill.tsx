@@ -9,9 +9,8 @@ import { openNotificationApp, removeNotification } from "../../platform";
 import { VolumeHud } from "./VolumeHud";
 import { IdleNotch } from "./IdleNotch";
 import type { IdleClock } from "../../services/settings";
-import { CalendarAlertActivity, MeetingActivity, SessionActivity, StatusActivity, TimerActivity, UpdateActivity, VolumeActivity } from "../../activities/types";
+import { CalendarAlertActivity, MeetingActivity, StatusActivity, TimerActivity, UpdateActivity, VolumeActivity } from "../../activities/types";
 import { UpdatePill } from "./UpdatePill";
-import { FocusPill } from "./Focus";
 import { MeetingPill } from "./Meeting";
 import { openBrowserUrl } from "../../platform";
 import { TimerPill } from "./Timer";
@@ -27,13 +26,14 @@ interface FloatPillProps {
   notification?: OrbNotificationState | null;
   isNotificationActive?: boolean;
   onDismissNotification?: () => void;
+  onReplyNotification?: (id: number) => void;
   showPresence?: boolean;
   showContent?: boolean;
   idleClock?: IdleClock;
+  christmas?: boolean;
   volume?: VolumeActivity | null;
   status?: StatusActivity | null;
   timer?: TimerActivity | null;
-  session?: SessionActivity | null;
   meeting?: MeetingActivity | null;
   onDismissMeeting?: () => void;
   update?: UpdateActivity | null;
@@ -54,13 +54,14 @@ export const FloatPill: React.FC<FloatPillProps> = ({
   notification,
   isNotificationActive = false,
   onDismissNotification,
+  onReplyNotification,
   showPresence = true,
   showContent = true,
   idleClock = "off",
+  christmas = false,
   volume = null,
   status = null,
   timer = null,
-  session = null,
   meeting = null,
   onDismissMeeting = () => {},
   update = null,
@@ -81,8 +82,6 @@ export const FloatPill: React.FC<FloatPillProps> = ({
     ? `status-${status.kind}`
     : update
     ? "update"
-    : session
-    ? "session"
     : meeting
     ? "meeting"
     : timer
@@ -98,8 +97,9 @@ export const FloatPill: React.FC<FloatPillProps> = ({
     : "idle";
 
   return (
-    <motion.div 
-      layoutId="island-glass"
+    // Plain on purpose: the shell animates the size. A layoutId here would have
+    // the content measured, and nudged by the page's 85% scale, at every update.
+    <div
       className={`float-pill-container island-glass ${isPreview ? 'preview-active' : ''} ${isNotificationActive ? 'notif-active' : ''}`}
       onClick={onClick}
     >
@@ -121,8 +121,6 @@ export const FloatPill: React.FC<FloatPillProps> = ({
           <StatusHud activity={status} />
         ) : update ? (
           <UpdatePill activity={update} onLater={onUpdateLater} onBusy={onUpdateBusy} />
-        ) : session ? (
-          <FocusPill state={session.state} />
         ) : meeting ? (
           <MeetingPill activity={meeting} onDismiss={onDismissMeeting} />
         ) : timer ? (
@@ -211,6 +209,19 @@ export const FloatPill: React.FC<FloatPillProps> = ({
                 </>
               )}
             </div>
+            {showContent && notification.canReply && typeof notification.notificationId === "number" && (
+              <button
+                type="button"
+                className="status-hud-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onReplyNotification?.(notification.notificationId!);
+                }}
+                data-no-drag="true"
+              >
+                Reply
+              </button>
+            )}
             {onDismissNotification && (
               <button
                 type="button"
@@ -232,12 +243,12 @@ export const FloatPill: React.FC<FloatPillProps> = ({
         ) : media?.hasMedia ? (
           <MediaWidgetPill media={media} sessionCount={sessionCount} isPreview={isPreview} />
         ) : (
-          <IdleNotch isPreview={isPreview} hasUnread={hasPresence} clock={idleClock} />
+          <IdleNotch isPreview={isPreview} hasUnread={hasPresence} clock={idleClock} christmas={christmas} />
         )}
           </motion.div>
         </AnimatePresence>
       </div>
-    </motion.div>
+    </div>
   );
 };
 

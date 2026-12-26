@@ -122,7 +122,6 @@
   text-decoration: line-through;
 }
 
-.task-remove,
 .task-delete {
   flex-shrink: 0;
   display: flex;
@@ -140,28 +139,20 @@
   transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease, transform 0.12s ease;
 }
 
-.task-remove:active,
 .task-delete:active {
   transform: scale(0.88);
 }
 
-.task-focus:hover {
-  color: var(--focus);
-}
-
-:root[data-input="touch"] .task-remove,
 :root[data-input="touch"] .task-delete {
   opacity: 1;
   width: 28px;
   height: 28px;
 }
 
-.task-row:hover .task-remove,
 .task-row:hover .task-delete {
   opacity: 1;
 }
 
-.task-remove:hover,
 .task-delete:hover {
   background: var(--fill-2);
   color: var(--text-1);

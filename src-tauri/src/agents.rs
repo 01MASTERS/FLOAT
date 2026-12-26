@@ -48,7 +48,7 @@ const ANTIGRAVITY: Agent = Agent {
     read: antigravity_state,
     title: antigravity_title,
     plan: antigravity_plan,
-    plan_marks: &["update_steps", "USER_INPUT"],
+    plan_marks: &["update_steps", "USER_INPUT", "output_tokens"],
 };
 
 const CLAUDE: Agent = Agent {
@@ -58,7 +58,7 @@ const CLAUDE: Agent = Agent {
     read: claude_state,
     title: claude_title,
     plan: claude_plan,
-    plan_marks: &["TodoWrite", "TaskCreate", "TaskUpdate", "update_plan", r#""type":"user""#],
+    plan_marks: &["TodoWrite", "TaskCreate", "TaskUpdate", "update_plan", r#""type":"user""#, "output_tokens"],
 };
 
 /// Whether a task was found here, rather than sent by a script.
@@ -98,6 +98,12 @@ struct Plan {
     /// Claude numbers its tasks in the order it makes them.
     created: u32,
     steps: Vec<(u32, TaskStep)>,
+    /// When you asked for what it is doing now, in Unix ms.
+    asked_at: Option<u64>,
+    /// Tokens since then, and how many the last reply added.
+    tokens: u64,
+    last_reply: (String, u64),
+    context: u64,
 }
 
 impl Plan {
@@ -139,6 +145,25 @@ impl Plan {
         }
     }
 
+    fn asked(&mut self, at: &Value) {
+        let at = at.as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok());
+        self.asked_at = at.map(|t| t.timestamp_millis() as u64);
+        self.tokens = 0;
+        self.last_reply = Default::default();
+    }
+
+    /// A reply's own count of tokens: new ones, and those read from the cache.
+    /// One reply can be logged many times over; only its latest count stands.
+    fn count(&mut self, reply: &Value, new: u64, cached: u64) {
+        let reply = reply.to_string();
+        if self.last_reply.0 == reply {
+            self.tokens -= self.last_reply.1;
+        }
+        self.tokens += new;
+        self.last_reply = (reply, new);
+        self.context = new + cached;
+    }
+
     fn start_next(&mut self) {
         if let Some((_, next)) = self.steps.iter_mut().find(|(_, s)| s.status == "pending") {
             next.status = "in_progress".into();
@@ -174,7 +199,12 @@ fn status_of(status: &Value) -> &'static str {
 
 fn antigravity_plan(plan: &mut Plan, row: &Value) {
     if row["type"] == "USER_INPUT" {
+        plan.asked(&row["created_at"]);
         return plan.new_request();
+    }
+    let n = |key: &str| row[key].as_u64().unwrap_or(0);
+    if row["output_tokens"].is_u64() {
+        plan.count(&row["step_index"], n("input_tokens") + n("output_tokens"), n("cache_read_tokens"));
     }
     for call in row["tool_calls"].as_array().into_iter().flatten().filter(|c| c["name"] == "update_steps") {
         let steps = &call["args"]["steps"];
@@ -198,8 +228,22 @@ fn claude_plan(plan: &mut Plan, row: &Value) {
     if row["type"] == "user" {
         if content.is_string() || content[0]["type"] == "text" {
             plan.new_request();
+            // Skills and hooks add text of their own to your message.
+            if row["isMeta"] != true && !is_local(content) {
+                plan.asked(&row["timestamp"]);
+            }
         }
         return;
+    }
+    // Other rows can hold a copy of the same call, which must not count twice.
+    if row["type"] != "assistant" {
+        return;
+    }
+    let usage = &row["message"]["usage"];
+    let n = |key: &str| usage[key].as_u64().unwrap_or(0);
+    if usage["output_tokens"].is_u64() {
+        let new = n("input_tokens") + n("cache_creation_input_tokens") + n("output_tokens");
+        plan.count(&row["message"]["id"], new, n("cache_read_input_tokens"));
     }
     for call in content.as_array().into_iter().flatten().filter(|c| c["type"] == "tool_use") {
         let input = &call["input"];
@@ -264,15 +308,19 @@ fn antigravity_state(tail: &str) -> Option<State> {
     Some(State::Running(action))
 }
 
+/// Commands the app runs itself (/config, !dir), and its note of an
+/// interruption: they never reach the agent.
+fn is_local(content: &Value) -> bool {
+    let text = content.as_str().or(content[0]["text"].as_str()).unwrap_or_default();
+    ["[Request interrupted", "<command-name>", "<local-command-", "<bash-"].iter().any(|p| text.starts_with(p))
+}
+
 fn claude_state(tail: &str) -> Option<State> {
     let mut steps = newest_first(tail)
         .filter(|s| (s["type"] == "user" || s["type"] == "assistant") && s["isSidechain"] != true);
     let last = steps.next()?;
     if last["type"] == "user" {
-        let content = &last["message"]["content"];
-        let text = content.as_str().or(content[0]["text"].as_str()).unwrap_or_default();
-        // Commands the app runs itself (/config, !dir) never reach the agent.
-        if ["[Request interrupted", "<command-name>", "<local-command-", "<bash-"].iter().any(|p| text.starts_with(p)) {
+        if is_local(&last["message"]["content"]) {
             return Some(State::Stopped);
         }
     } else if last["message"]["stop_reason"].as_str().is_some_and(|r| r != "tool_use") {
@@ -296,6 +344,9 @@ fn claude_action(call: &Value) -> String {
     }
     if let Some(text) = input["description"].as_str().filter(|t| !t.trim().is_empty()) {
         return text.trim().into();
+    }
+    if name == "Bash" || name == "PowerShell" {
+        return "Running a command".into();
     }
     // Tools of a connected server are named "mcp__server__tool_name".
     let name = name.rsplit("__").next().unwrap_or(name).replace('_', " ");
@@ -375,8 +426,8 @@ enum Change {
 /// What is known of the conversations being followed.
 #[derive(Default)]
 struct Known {
-    /// As last shown: what it was doing, and its steps.
-    shown: HashMap<String, (Option<String>, Vec<TaskStep>)>,
+    /// As last shown: what it was doing, its steps and its tokens.
+    shown: HashMap<String, (Option<String>, Vec<TaskStep>, u64)>,
     plans: HashMap<String, Plan>,
 }
 
@@ -395,7 +446,7 @@ fn scan(agent: &Agent, root: &Path, known: &mut Known) -> Vec<Change> {
             Some(State::Running(action)) => {
                 let plan = plans.entry(id.clone()).or_default();
                 let _ = plan.follow(agent, &path);
-                let now = (action.clone(), plan.steps());
+                let now = (action.clone(), plan.steps(), plan.tokens);
                 if shown.get(&id) != Some(&now) {
                     let steps = now.1.clone();
                     shown.insert(id.clone(), now);
@@ -434,15 +485,23 @@ fn watch(app: AppHandle, agent: Agent, root: PathBuf) {
     let mut known = Known::default();
     loop {
         for change in scan(&agent, &root, &mut known) {
+            let asked_at = |id: &str| known.plans.get(id).and_then(|p| p.asked_at);
+            // Nothing counted yet isn't worth a zero.
+            let counted = |id: &str, of: fn(&Plan) -> u64| known.plans.get(id).map(of).filter(|n| *n > 0);
             let item = |id: &str, status: &str, detail: Option<String>, steps: Vec<TaskStep>| AntigravityTaskItem {
                 id: format!("{}{id}", agent.id_prefix),
                 title: (agent.title)(&root, id).unwrap_or_else(|| format!("{} task", agent.name)),
                 status: status.into(),
                 progress: (!steps.is_empty())
                     .then(|| steps.iter().filter(|s| s.status == "completed").count() as f32 / steps.len() as f32),
-                detail: detail.or(Some(agent.name.into())),
+                // None while it is still thinking: the island has its own words for that.
+                detail,
                 steps,
-                updated_at: 0,
+                started_at: asked_at(id),
+                tokens: counted(id, |p| p.tokens),
+                context: counted(id, |p| p.context),
+                // It was last seen at work before the wait to be sure.
+                updated_at: if status == "done" { bridge::now_ms() - SETTLE.as_millis() as u64 } else { 0 },
             };
             match change {
                 Change::Running { id, action, steps } => bridge::upsert_task(&app, item(&id, "running", action, steps)),
@@ -624,6 +683,10 @@ mod tests {
         let items = json!({"items": [step("Look", "in_progress"), step("Fix", "pending"), step("Test", "pending")]});
         let mut rows = vec![ask(), call(app, items), result(), call(app, json!({"advance": true}))];
         assert_eq!(marks(&plan_after(&CLAUDE, &rows).steps()), "x>.");
+        let mut copy = rows[3].clone();
+        copy["type"] = json!("api-request-blob");
+        rows.push(copy);
+        assert_eq!(marks(&plan_after(&CLAUDE, &rows).steps()), "x>.", "a logged copy of a call isn't another call");
         rows.push(call(app, json!({"done": [2], "start": 3})));
         assert_eq!(marks(&plan_after(&CLAUDE, &rows).steps()), "xx>");
         assert_eq!(marks(&plan_after(&CLAUDE, &rows).finished()), "xxx");
@@ -650,6 +713,37 @@ mod tests {
         let agy = json!({"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "update_steps", "args": {"steps": steps}}]});
         let plan = plan_after(&ANTIGRAVITY, &[agy]);
         assert_eq!((marks(&plan.steps()).as_str(), plan.steps[1].1.title.as_str()), ("x>", "Build"));
+    }
+
+    #[test]
+    fn counts_each_reply_once() {
+        use serde_json::json;
+        let reply = |id: &str, out: u64| json!({"type": "assistant", "message": {"id": id, "content": [], "usage": {"input_tokens": 4, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 5000, "output_tokens": out}}});
+        let ask = json!({"type": "user", "timestamp": "2026-12-26T06:01:01Z", "message": {"content": "next"}});
+        // The first reply is logged twice, with more written by the second time.
+        let mut rows = vec![ask.clone(), reply("a", 10), reply("a", 50), reply("b", 20)];
+        let plan = plan_after(&CLAUDE, &rows);
+        assert_eq!((plan.tokens, plan.context), (154 + 124, 5124));
+        rows.push(ask);
+        let plan = plan_after(&CLAUDE, &rows);
+        assert_eq!((plan.tokens, plan.context), (0, 5124), "a new request starts at zero; the conversation doesn't");
+        let agy = json!({"type": "PLANNER_RESPONSE", "step_index": 7, "input_tokens": 30, "cache_read_tokens": 900, "output_tokens": 5});
+        let plan = plan_after(&ANTIGRAVITY, &[agy.clone(), agy]);
+        assert_eq!((plan.tokens, plan.context), (35, 935));
+    }
+
+    #[test]
+    fn times_a_run_from_your_request() {
+        use serde_json::json;
+        let user = |text: &str, meta: bool, at: &str| json!({"type": "user", "isMeta": meta, "timestamp": at, "message": {"content": text}});
+        let mut rows = vec![user("build it", false, "2026-12-26T06:01:01.567Z"), user("Base directory for this skill", true, "2026-12-26T06:01:08Z")];
+        assert_eq!(plan_after(&CLAUDE, &rows).asked_at, Some(1_798_264_861_567));
+        rows.push(user("<command-name>/config</command-name>", false, "2026-12-26T06:05:00Z"));
+        assert_eq!(plan_after(&CLAUDE, &rows).asked_at, Some(1_798_264_861_567), "a local command isn't a request");
+        rows.push(user("and test it", false, "2026-12-26T07:01:01.567Z"));
+        assert_eq!(plan_after(&CLAUDE, &rows).asked_at, Some(1_798_268_461_567));
+        let agy = json!({"type": "USER_INPUT", "created_at": "2026-12-26T06:01:01Z"});
+        assert_eq!(plan_after(&ANTIGRAVITY, &[agy]).asked_at, Some(1_798_264_861_000));
     }
 
     #[test]

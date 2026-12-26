@@ -1,27 +1,41 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bluetooth,
+  Check,
   Gamepad2,
   Headphones,
   Keyboard,
   Loader2,
+  Monitor,
   Mouse,
   Smartphone,
   Speaker,
+  VolumeX,
 } from "lucide-react";
 import {
+  AudioOutput,
   BluetoothDeviceInfo,
   bluetoothSetConnected,
   ConnectivityState,
+  getAudioMixer,
+  getAudioOutputs,
   getBluetoothDevices,
   getNearbyBluetooth,
+  getSpatialFormats,
   getWifiNetworks,
+  MixerApp,
   NearbyBluetoothDevice,
   openSettingsPage,
   pairBluetooth,
+  setAppVolume,
+  setAudioOutput,
+  setSpatialFormat,
+  SpatialFormat,
+  subscribeToAudioDevice,
   wifiConnect,
   WifiNetwork,
 } from "../../platform";
+import { AppIcon } from "./AppIcon";
 import "./NetworkLists.css";
 
 const Header: React.FC<{ title: string; onBack: () => void; right?: React.ReactNode }> = ({ title, onBack, right }) => (
@@ -216,6 +230,175 @@ const BluetoothTypeIcon: React.FC<{ type?: string; connected: boolean }> = ({ ty
   }
 };
 
+const OutputIcon: React.FC<{ name: string; on: boolean }> = ({ name, on }) => {
+  const Icon = /head|earphone|airpod|buds|hands-free/i.test(name) ? Headphones : /hdmi|display|nvidia|monitor/i.test(name) ? Monitor : Speaker;
+  return <Icon size={14} strokeWidth={2.1} className={`nl-bt-icon ${on ? "on" : ""}`} />;
+};
+
+// The mixer is read again this often while it is on screen.
+const MIXER_EVERY_MS = 1500;
+
+/** One app's volume; its icon mutes it. */
+const MixerRow: React.FC<{ app: MixerApp; onChange: (change: { level?: number; muted?: boolean }) => void }> = ({ app, onChange }) => {
+  const percent = Math.round(app.level * 100);
+  const fill = app.muted ? 0 : percent;
+  return (
+    <div className="mixer-row" title={app.name}>
+      <button
+        type="button"
+        className={`mixer-icon ${app.muted ? "muted" : ""}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onChange({ muted: !app.muted });
+        }}
+        data-no-drag="true"
+        aria-label={`${app.muted ? "Unmute" : "Mute"} ${app.name}`}
+      >
+        {app.id === "system" ? <Speaker size={16} strokeWidth={2} /> : <AppIcon appId={app.id} appName={app.name} size={20} />}
+        {app.muted && <VolumeX className="mixer-muted" size={11} strokeWidth={2.8} />}
+      </button>
+      <span className="mixer-name">{app.name}</span>
+      <input
+        className="cc-slider"
+        type="range"
+        min={0}
+        max={100}
+        value={percent}
+        onChange={(e) => onChange({ level: Number(e.target.value) / 100 })}
+        onClick={(e) => e.stopPropagation()}
+        data-no-drag="true"
+        aria-label={`${app.name} volume`}
+        style={{ "--cc-fill": `${fill}%` } as React.CSSProperties}
+      />
+      <span className="cc-value">{app.muted ? "Off" : percent}</span>
+    </div>
+  );
+};
+
+/** The volume flyout of the system tray: where sound plays, spatial sound and each app's volume. */
+export const SoundView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
+  const [outputs, setOutputs] = useState<AudioOutput[] | null>(null);
+  const [spatial, setSpatial] = useState<SpatialFormat[]>([]);
+  const [mixer, setMixer] = useState<MixerApp[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const changedAt = useRef(0);
+
+  useEffect(() => {
+    let isMounted = true;
+    const loadMixer = () => {
+      const asked = Date.now();
+      // An answer from before your last move would pull the slider back.
+      getAudioMixer().then((apps) => isMounted && asked - changedAt.current > 400 && setMixer(apps));
+    };
+    // Another device has its own list, formats and app volumes.
+    const load = () => {
+      getAudioOutputs().then((list) => isMounted && setOutputs(list));
+      getSpatialFormats().then((list) => isMounted && setSpatial(list));
+      loadMixer();
+    };
+    load();
+    const timer = setInterval(loadMixer, MIXER_EVERY_MS);
+    const unlisten = subscribeToAudioDevice(load);
+    return () => {
+      isMounted = false;
+      clearInterval(timer);
+      unlisten.then((fn) => fn());
+    };
+  }, []);
+
+  const attempt = <T,>(change: Promise<T>, done: (result: T) => void) => {
+    setError(null);
+    change.then(done).catch((e) => setError(String(e)));
+  };
+
+  return (
+    <div className="nl-view">
+      <Header
+        title="Sound"
+        onBack={onBack}
+        right={
+          <button
+            type="button"
+            className="nl-action"
+            onClick={(e) => {
+              e.stopPropagation();
+              openSettingsPage("sound");
+            }}
+            data-no-drag="true"
+          >
+            More volume settings
+          </button>
+        }
+      />
+      {error && <div className="nl-error" role="alert">{error}</div>}
+      <div className="sound-columns">
+        <div className="nl-list">
+          <span className="sound-heading">Output</span>
+          {outputs?.length === 0 && <div className="nl-empty">No sound devices found</div>}
+          <div role="radiogroup" aria-label="Output">
+            {outputs?.map((o) => (
+              <button
+                key={o.id}
+                type="button"
+                role="radio"
+                aria-checked={o.isDefault}
+                title={o.name}
+                className={`nl-row ${o.isDefault ? "connected" : ""}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!o.isDefault) attempt(setAudioOutput(o.id), setOutputs);
+                }}
+                data-no-drag="true"
+              >
+                <OutputIcon name={o.name} on={o.isDefault} />
+                <span className="nl-name">{o.name}</span>
+                {o.isDefault && <Check className="nl-bt-icon on" size={14} strokeWidth={2.6} />}
+              </button>
+            ))}
+          </div>
+          {spatial.length > 0 && (
+            <>
+              <span className="sound-heading">Spatial sound</span>
+              <div className="sound-formats" role="radiogroup" aria-label="Spatial sound">
+                {spatial.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={f.isActive}
+                    className={`chip ${f.isActive ? "on" : ""}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (!f.isActive) attempt(setSpatialFormat(f.id), setSpatial);
+                    }}
+                    data-no-drag="true"
+                  >
+                    {f.name}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+        <div className="nl-list">
+          <span className="sound-heading">Volume mixer</span>
+          {mixer?.map((app) => (
+            <MixerRow
+              key={app.id}
+              app={app}
+              onChange={(change) => {
+                changedAt.current = Date.now();
+                setMixer((apps) => apps && apps.map((x) => (x.id === app.id ? { ...x, ...change } : x)));
+                setAppVolume(app.id, change);
+              }}
+            />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
 const BusyLabel: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <span className="nl-busy">
     <Loader2 size={11} className="nl-spin" />
@@ -317,7 +500,9 @@ export const BluetoothList: React.FC<{ onBack: () => void; connected: string[] }
               }}
               data-no-drag="true"
             >
-              <BluetoothTypeIcon type={d.deviceType} connected={d.connected} />
+              <span className={`bt-signal ${busy?.key === key && busy.connecting ? "searching" : ""}`}>
+                <BluetoothTypeIcon type={d.deviceType} connected={d.connected || (busy?.key === key && busy.connecting)} />
+              </span>
               <span className="nl-name">{d.name}</span>
               <span className="nl-state">
                 {busy?.key === key ? (
@@ -404,7 +589,9 @@ const BluetoothPairing: React.FC<{ onBack: () => void; onPaired: (devices: Bluet
             }}
             data-no-drag="true"
           >
-            <BluetoothTypeIcon connected={false} />
+            <span className={`bt-signal ${pairing === d.id ? "searching" : ""}`}>
+              <BluetoothTypeIcon connected={pairing === d.id} />
+            </span>
             <span className="nl-name">{d.name}</span>
             <span className="nl-state">{pairing === d.id ? <BusyLabel>Pairing…</BusyLabel> : "Pair"}</span>
           </button>

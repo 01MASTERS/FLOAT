@@ -36,6 +36,16 @@
   color: var(--text-2);
 }
 
+.home-holiday {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: var(--t-body);
+  font-weight: 600;
+  color: var(--text-1);
+}
+
 /* The one calm line. */
 .home-line {
   display: flex;

@@ -27,6 +27,9 @@ pub struct NotificationItem {
     pub icon_url: Option<String>,
     #[serde(rename = "launchArgs", skip_serializing_if = "Option::is_none")]
     pub launch_args: Option<String>,
+    /// It came with a reply box, as WhatsApp's do.
+    #[serde(rename = "canReply", default)]
+    pub can_reply: bool,
 }
 
 #[derive(Clone, Serialize, Debug)]
@@ -96,6 +99,26 @@ fn extract_launch_attribute(xml: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// The reply box of a notification: what to tell the app, and the box's name.
+#[derive(Debug, PartialEq)]
+pub struct ToastReply {
+    arguments: String,
+    input: String,
+}
+
+/// `<input id="box" type="text"/>` and the `<action hint-inputId="box" arguments="..."/>` beside it.
+fn extract_reply(xml: &str) -> Option<ToastReply> {
+    let attr = |tag: &str, name: &str| {
+        let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+        let value = &tag[start..];
+        Some(decode_xml_entities(&value[..value.find('"')?]))
+    };
+    let tags = || xml.split('<').map(|t| t.split('>').next().unwrap_or(t));
+    let input = tags().find(|t| t.starts_with("input ") && attr(t, "type").as_deref() == Some("text")).and_then(|t| attr(t, "id"))?;
+    let action = tags().find(|t| t.starts_with("action ") && attr(t, "hint-inputId").as_ref() == Some(&input))?;
+    Some(ToastReply { arguments: attr(action, "arguments")?, input })
 }
 
 fn urlencoding_decode(s: &str) -> String {
@@ -202,6 +225,7 @@ pub struct ToastDbMetadata {
     pub launch_args: Option<String>,
     pub icon_url: Option<String>,
     pub logo_file_path: Option<String>,
+    pub reply: Option<ToastReply>,
 }
 
 fn get_toast_metadata_from_db(notification_id: u32) -> ToastDbMetadata {
@@ -232,6 +256,7 @@ fn get_toast_metadata_from_db(notification_id: u32) -> ToastDbMetadata {
 
     if let Ok(xml_str) = String::from_utf8(payload_bytes) {
         meta.launch_args = extract_launch_attribute(&xml_str);
+        meta.reply = extract_reply(&xml_str);
         if let Some(logo_uri) = extract_logo_override(&xml_str) {
             let (data_url, file_path) = logo_uri_to_data_url_and_path(&logo_uri);
             meta.icon_url = data_url;
@@ -753,6 +778,7 @@ fn extract_item(n: &windows::UI::Notifications::UserNotification) -> Option<Noti
         app_id,
         icon_url,
         launch_args,
+        can_reply: toast_meta.reply.is_some(),
     })
 }
 
@@ -1064,6 +1090,50 @@ pub fn remove_notification(
     Ok(())
 }
 
+/// Hand a click or a reply to the class the app registered for its
+/// notifications, as Windows does. False if it has none or it didn't answer.
+fn activate_toast(app_id: &str, app_name: Option<&str>, arguments: &str, reply: Option<(&str, &str)>) -> bool {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Notifications::{INotificationActivationCallback, NOTIFICATION_USER_INPUT_DATA};
+
+    let Some(clsid) = resolve_toast_activator_clsid(app_id, app_name) else { return false };
+    let (app_id, arguments) = (HSTRING::from(app_id), HSTRING::from(arguments));
+    let reply = reply.map(|(key, text)| (HSTRING::from(key), HSTRING::from(text)));
+    let inputs: Vec<_> = reply
+        .iter()
+        .map(|(key, text)| NOTIFICATION_USER_INPUT_DATA { Key: PCWSTR(key.as_ptr()), Value: PCWSTR(text.as_ptr()) })
+        .collect();
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        CoCreateInstance::<_, INotificationActivationCallback>(&clsid, None, CLSCTX_LOCAL_SERVER)
+            .and_then(|callback| callback.Activate(PCWSTR(app_id.as_ptr()), PCWSTR(arguments.as_ptr()), &inputs))
+            .is_ok()
+    }
+}
+
+/// Answer a notification that has a reply box. The app sends the message
+/// itself, to the chat this notification is about.
+#[tauri::command]
+pub async fn reply_to_notification(id: u32, app_id: String, app_name: Option<String>, text: String) -> Result<(), String> {
+    let text = text.trim().to_string();
+    if text.is_empty() {
+        return Err("Nothing to send".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let name = app_name.as_deref().unwrap_or("the app");
+        // Read again now: a chat answered elsewhere takes its notification with it.
+        let reply = get_toast_metadata_from_db(id).reply.ok_or("This notification is gone. Open the chat to reply.")?;
+        if activate_toast(app_id.trim(), app_name.as_deref(), &reply.arguments, Some((&reply.input, &text))) {
+            Ok(())
+        } else {
+            Err(format!("Couldn't reach {name}. Your reply was not sent."))
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub fn open_notification_app(
     app_id: Option<String>,
@@ -1082,28 +1152,9 @@ pub fn open_notification_app(
 
     // 1. Try COM INotificationActivationCallback if the app registers a ToastActivatorCLSID (e.g. WhatsApp, Slack)
     if !clean_aumid.is_empty() {
-        if let Some(clsid) = resolve_toast_activator_clsid(clean_aumid, app_name.as_deref()) {
-            unsafe {
-                use windows::Win32::System::Com::{
-                    CoCreateInstance, CoInitializeEx, CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED,
-                };
-                use windows::Win32::UI::Notifications::INotificationActivationCallback;
-                use windows::core::PCWSTR;
-
-                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-                if let Ok(callback) = CoCreateInstance::<_, INotificationActivationCallback>(&clsid, None, CLSCTX_LOCAL_SERVER) {
-                    let aumid_wide: Vec<u16> = clean_aumid.encode_utf16().chain(std::iter::once(0)).collect();
-                    let args_wide: Vec<u16> = args_str.encode_utf16().chain(std::iter::once(0)).collect();
-                    if callback.Activate(PCWSTR(aumid_wide.as_ptr()), PCWSTR(args_wide.as_ptr()), &[]).is_ok() {
-                        dlog!(
-                            "[NOTIFICATIONS] Deep-activated app {} via INotificationActivationCallback with args: {}",
-                            clean_aumid,
-                            args_str
-                        );
-                        return Ok(());
-                    }
-                }
-            }
+        if activate_toast(clean_aumid, app_name.as_deref(), args_str, None) {
+            dlog!("[NOTIFICATIONS] Deep-activated app {} with args: {}", clean_aumid, args_str);
+            return Ok(());
         }
     }
 
@@ -1262,6 +1313,17 @@ pub async fn get_active_notifications(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_reply_box() {
+        // As WhatsApp writes it.
+        let xml = r#"<toast launch="type=open&amp;key=msg%3A1"><actions><input id="quickReplyInputBoxId" type="text" placeHolderContent="Type a reply" /><action content="Send" arguments="type=reply&amp;key=msg%3A1%40g.us" activationType="background" hint-inputId="quickReplyInputBoxId" /><action content="Mute" arguments="type=mute" placement="contextMenu" /></actions></toast>"#;
+        let reply = extract_reply(xml).unwrap();
+        assert_eq!((reply.arguments.as_str(), reply.input.as_str()), ("type=reply&key=msg%3A1%40g.us", "quickReplyInputBoxId"));
+        // Buttons only (a snooze list is an input too), or a box nothing sends.
+        assert_eq!(extract_reply(r#"<actions><input id="s" type="selection"/><action content="Snooze" hint-inputId="s" arguments="z"/></actions>"#), None);
+        assert_eq!(extract_reply(r#"<actions><input id="b" type="text"/><action content="Mute" arguments="m"/></actions>"#), None);
+    }
 
     /// Reads (never activates) what this PC's Chrome registered, if it's here.
     #[test]

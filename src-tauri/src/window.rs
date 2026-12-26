@@ -117,6 +117,23 @@ fn query_system_state() -> SystemState {
     SystemState { focus, fullscreen }
 }
 
+/// Milliseconds since the mouse or keyboard was last used, or None while the
+/// PC is locked or showing its screen saver.
+#[tauri::command]
+pub fn user_idle_ms() -> Option<u32> {
+    use windows::Win32::System::SystemInformation::GetTickCount;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_NOT_PRESENT};
+    unsafe {
+        if SHQueryUserNotificationState() == Ok(QUNS_NOT_PRESENT) {
+            return None;
+        }
+        let mut last = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        // The tick count starts over after 49 days.
+        GetLastInputInfo(&mut last).as_bool().then(|| GetTickCount().wrapping_sub(last.dwTime))
+    }
+}
+
 /// The desktop (Progman/WorkerW) covers the whole monitor and can read as a
 /// fullscreen app; it must never hide the island.
 fn foreground_is_desktop() -> bool {

@@ -173,7 +173,7 @@ static CACHE: Mutex<Option<(String, Instant, Weather)>> = Mutex::new(None);
 fn agent(timeout_secs: u64) -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(timeout_secs)))
-        .user_agent("FLOAT (https://github.com/Sahaj1207/FLOAT)")
+        .user_agent("FLOAT (https://github.com/01MASTERS/FLOAT)")
         .build()
         .into()
 }

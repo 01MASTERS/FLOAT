@@ -104,8 +104,11 @@ export const MediaWidgetPill: React.FC<Props> = ({ media, sessionCount = 1, isPr
 
   return (
     <motion.div className={`media-widget-pill ${media.hasMedia && playing ? 'presence-active' : ''}`}>
+      {/* layoutDependency: measured when the pill changes shape, not at every
+          tick of the song, which made it all quiver. */}
       <motion.div 
         layoutId="media-art" 
+        layoutDependency={isPreview}
         className={`media-pill-art-container ${isPreview ? 'preview' : ''}`}
       >
         <div className="media-pill-art-frame">
@@ -132,7 +135,7 @@ export const MediaWidgetPill: React.FC<Props> = ({ media, sessionCount = 1, isPr
         </div>
       </motion.div>
 
-      <motion.div layoutId="media-text-container" className="media-pill-text-container">
+      <motion.div layoutId="media-text-container" layoutDependency={isPreview} className="media-pill-text-container">
         <AnimatePresence mode="popLayout" initial={false}>
           <motion.div
             key={trackKey}
@@ -165,7 +168,7 @@ export const MediaWidgetPill: React.FC<Props> = ({ media, sessionCount = 1, isPr
         </AnimatePresence>
       </motion.div>
 
-      <motion.div layoutId="media-indicator" className="media-pill-right">
+      <motion.div layoutId="media-indicator" layoutDependency={isPreview} className="media-pill-right">
         {isLive && (
           <span className="media-pill-live-badge" title="Live stream" aria-label="Live stream">
             <span className="media-live-dot" />

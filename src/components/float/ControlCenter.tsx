@@ -1,9 +1,11 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ConnectivityState,
   getBrightness,
+  getCurrentAudioDevice,
   getPowerState,
   setBrightness,
+  subscribeToAudioDevice,
   subscribeToBrightness,
   getVolume,
   openSettingsPage,
@@ -17,7 +19,7 @@ import {
 } from "../../platform";
 import { useConnectivity } from "./useConnectivity";
 import { SunIcon } from "./StatusHud";
-import { BluetoothList, WifiList } from "./NetworkLists";
+import { BluetoothList, SoundView, WifiList } from "./NetworkLists";
 import { StatsStrip } from "./Widgets";
 import { Bluetooth, ChevronRight, Moon, Settings, Volume2, VolumeX } from "lucide-react";
 import "./ControlCenter.css";
@@ -99,21 +101,6 @@ const Switch: React.FC<{ on: boolean; onToggle: () => void; label: string; disab
   </button>
 );
 
-const SettingsLink: React.FC<{ page: Parameters<typeof openSettingsPage>[0]; label: string }> = ({ page, label }) => (
-  <button
-    type="button"
-    className="cc-link"
-    onClick={(e) => {
-      e.stopPropagation();
-      openSettingsPage(page);
-    }}
-    data-no-drag="true"
-  >
-    {label}
-    <ChevronRight size={12} strokeWidth={2.4} />
-  </button>
-);
-
 const ListLink: React.FC<{ label: string; onOpen: () => void }> = ({ label, onOpen }) => (
   <button
     type="button"
@@ -124,13 +111,14 @@ const ListLink: React.FC<{ label: string; onOpen: () => void }> = ({ label, onOp
     }}
     data-no-drag="true"
   >
-    {label}
+    <span>{label}</span>
     <ChevronRight size={12} strokeWidth={2.4} />
   </button>
 );
 
-export const ControlsView: React.FC<{ focusActive: boolean; onOpenSettings: () => void }> = ({
+export const ControlsView: React.FC<{ focusActive: boolean; onPeek: (peeking: boolean) => void; onOpenSettings: () => void }> = ({
   focusActive,
+  onPeek,
   onOpenSettings,
 }) => {
   const [state, update] = useConnectivity();
@@ -138,10 +126,13 @@ export const ControlsView: React.FC<{ focusActive: boolean; onOpenSettings: () =
   const [volume, setVolumeState] = useState<VolumeState | null>(null);
   const [power, setPower] = useState<PowerPayload | null>(null);
   const [brightness, setBrightnessState] = useState<number | null>(null);
-  const [list, setList] = useState<"wifi" | "bluetooth" | null>(null);
+  const [list, setList] = useState<"wifi" | "bluetooth" | "sound" | null>(null);
+  const [output, setOutput] = useState<string | null>(null);
 
   useEffect(() => {
     let isMounted = true;
+    getCurrentAudioDevice().then((d) => isMounted && setOutput(d?.name ?? null));
+    const unlistenOutput = subscribeToAudioDevice((d) => isMounted && setOutput(d.name));
     getBrightness().then((b) => isMounted && setBrightnessState(b));
     const unlistenBrightness = subscribeToBrightness((b) => isMounted && setBrightnessState(b));
     getVolume().then((v) => isMounted && setVolumeState(v));
@@ -151,13 +142,33 @@ export const ControlsView: React.FC<{ focusActive: boolean; onOpenSettings: () =
     return () => {
       isMounted = false;
       unlistenVolume.then((fn) => fn());
+      unlistenOutput.then((fn) => fn());
       unlistenBrightness.then((fn) => fn());
       unlistenPower.then((fn) => fn());
     };
   }, []);
 
+  const endPeek = useRef<(() => void) | null>(null);
+  const startPeek = () => {
+    endPeek.current?.();
+    // On the window: the drag usually ends off the slider.
+    const ends = ["pointerup", "pointercancel", "blur"];
+    const end = () => {
+      ends.forEach((type) => window.removeEventListener(type, end));
+      endPeek.current = null;
+      onPeek(false);
+    };
+    ends.forEach((type) => window.addEventListener(type, end));
+    endPeek.current = end;
+    onPeek(true);
+  };
+  useEffect(() => () => endPeek.current?.(), []);
+
   if (list === "wifi") {
     return <WifiList onBack={() => setList(null)} onConnected={update} />;
+  }
+  if (list === "sound") {
+    return <SoundView onBack={() => setList(null)} />;
   }
   if (list === "bluetooth") {
     return <BluetoothList onBack={() => setList(null)} connected={state?.bluetooth.devices ?? []} />;
@@ -246,10 +257,11 @@ export const ControlsView: React.FC<{ focusActive: boolean; onOpenSettings: () =
               />
               <span className="cc-value">{volume.muted ? "Muted" : Math.round(volume.level * 100)}</span>
             </div>
+            <ListLink label={output ?? "Sound output"} onOpen={() => setList("sound")} />
           </div>
         )}
         {brightness !== null && (
-          <div className="cc-card">
+          <div className="cc-card cc-brightness">
             <div className="cc-card-head">
               <span className="cc-badge sun">
                 <SunIcon className="cc-icon" />
@@ -260,6 +272,7 @@ export const ControlsView: React.FC<{ focusActive: boolean; onOpenSettings: () =
                 min={0}
                 max={100}
                 value={brightness}
+                onPointerDown={startPeek}
                 onChange={(e) => {
                   const level = Number(e.target.value);
                   setBrightnessState(level);
@@ -296,20 +309,19 @@ export const ControlsView: React.FC<{ focusActive: boolean; onOpenSettings: () =
             </span>
             <span className="cc-card-caption">{focusActive ? "On" : "Off"}</span>
           </button>
-        </div>
-        <div className="cc-footer">
-          <SettingsLink page="sound" label="Sound settings" />
           <button
             type="button"
-            className="chip cc-settings"
+            className="cc-card cc-mini cc-mini-button"
             onClick={(e) => {
               e.stopPropagation();
               onOpenSettings();
             }}
             data-no-drag="true"
           >
-            <Settings size={13} strokeWidth={2.2} />
-            FLOAT Settings
+            <span className="cc-mini-value">
+              <Settings className="cc-icon" strokeWidth={2.2} /> FLOAT
+            </span>
+            <span className="cc-card-caption">Settings</span>
           </button>
         </div>
       </div>

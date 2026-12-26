@@ -808,7 +808,7 @@ fn fetch(url: &str) -> Result<String, String> {
     }
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(10)))
-        .user_agent("FLOAT (https://github.com/Sahaj1207/FLOAT)")
+        .user_agent("FLOAT (https://github.com/01MASTERS/FLOAT)")
         .build()
         .into();
     let body = agent

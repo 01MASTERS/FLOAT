@@ -762,3 +762,20 @@ body:has(.sw),
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ---- Agents, each in its own colour ---- */
+.sw-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sw-agent-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--agent) 18%, transparent);
+}

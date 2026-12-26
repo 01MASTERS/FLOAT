@@ -1,0 +1,23 @@
+.letters {
+  overflow: hidden;
+  white-space: pre;
+}
+
+.letters > span {
+  display: inline-block;
+  animation: letter-in 0.36s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+@keyframes letter-in {
+  from {
+    opacity: 0;
+    filter: blur(4px);
+    transform: translateY(5px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .letters > span {
+    animation: none;
+  }
+}

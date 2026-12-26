@@ -1,8 +1,8 @@
-import { CalendarEvent, TaskStep } from "../platform";
+import { CalendarEvent, FileOp, TaskStep } from "../platform";
 import { MediaSession } from "../platform/media";
+import type { HolidayIconId } from "../services/holidays";
 import { MeetingLinkMatch } from "../services/calendar";
 import { TimerState } from "./timerStore";
-import { FocusState } from "./focusStore";
 
 /**
  * Live activities are the things the island can show. At most two are
@@ -13,18 +13,13 @@ export const ActivityPriority = {
   media: 10,
   // A running timer outranks music, which moves to the split bubble.
   timer: 30,
-  // A meeting coming up soon, below a running focus session.
+  // A meeting coming up soon.
   meeting: 31,
-  // A focus session outranks music and timers.
-  session: 32,
   // In progress for minutes: above music, below anything that just happened.
   chromeDownload: 33,
   antigravityTask: 34,
+  fileOp: 35,
   calendarAlert: 75,
-  // What came in while you focused.
-  focusSummary: 114,
-  // The session ran out and needs a choice (Done / +5 / Break).
-  sessionEnd: 116,
   // The meeting is about to start (or just has).
   meetingNow: 117,
   notification: 100,
@@ -32,12 +27,16 @@ export const ActivityPriority = {
   focus: 104,
   privacy: 105,
   bluetooth: 108,
+  // Just a hello: anything real goes first.
+  greeting: 76,
   shelf: 112,
   battery: 110,
   // A newer FLOAT is out.
   update: 111,
   download: 113,
   antigravityDone: 112,
+  downloadStarted: 112,
+  fileOpDone: 112,
   timerDone: 115,
   // A ringing phone beats everything but your own adjustments.
   call: 118,
@@ -59,6 +58,7 @@ export interface NotificationActivity {
   launchArgs?: string;
   title?: string;
   body?: string;
+  canReply?: boolean;
 }
 
 export interface MediaActivity {
@@ -93,6 +93,8 @@ export interface PrivacyActivity {
   device: "camera" | "microphone";
   /** App now using the device, or null when it stopped. */
   app: string | null;
+  /** The same app, for its icon. */
+  appId?: string | null;
 }
 
 export interface BluetoothActivity {
@@ -101,6 +103,8 @@ export interface BluetoothActivity {
   priority: number;
   device: string;
   connected: boolean;
+  /** Asked to connect; waiting for the device to answer. */
+  connecting?: boolean;
   /** Battery %, once the device reports it. */
   battery?: number | null;
   isHeadphones?: boolean;
@@ -130,6 +134,8 @@ export interface DownloadActivity {
   path: string;
   /** Arrived with Nearby Share rather than a browser download. */
   nearby: boolean;
+  /** The browser it came from, as a path. */
+  app: string | null;
 }
 
 export interface ChromeDownloadActivity {
@@ -144,6 +150,25 @@ export interface ChromeDownloadActivity {
   speedBps: number;
   etaSec: number | null;
   state: "in_progress" | "paused" | "complete" | "interrupted";
+  app?: string | null;
+}
+
+export interface DownloadStartedActivity {
+  kind: "downloadStarted";
+  id: string;
+  priority: number;
+  name: string;
+  app: string | null;
+}
+
+export interface FileOpActivity {
+  kind: "fileOp";
+  id: string;
+  priority: number;
+  op: FileOp;
+  /** How many more are running. */
+  others: number;
+  done: boolean;
 }
 
 export interface GmailActivity {
@@ -165,6 +190,9 @@ export interface AntigravityTaskActivity {
   progress: number | null;
   detail: string | null;
   steps: TaskStep[];
+  startedAt: number | null;
+  /** When it finished; null while it is running. */
+  endedAt: number | null;
 }
 
 export interface CallActivity {
@@ -175,13 +203,6 @@ export interface CallActivity {
   /** App showing the call (Phone Link), for its icon. */
   appId?: string;
   appName?: string;
-}
-
-export interface SessionActivity {
-  kind: "session";
-  id: string;
-  priority: number;
-  state: FocusState;
 }
 
 export interface MeetingActivity {
@@ -208,6 +229,15 @@ export interface UpdateActivity {
   version: string;
 }
 
+export interface GreetingActivity {
+  kind: "greeting";
+  id: string;
+  priority: number;
+  text: string;
+  /** The holiday's, or null on an ordinary day. */
+  icon: HolidayIconId | null;
+}
+
 export interface TextCopiedActivity {
   kind: "textCopied";
   id: string;
@@ -215,15 +245,6 @@ export interface TextCopiedActivity {
   lines: number;
   /** First line, for the preview. */
   preview: string;
-}
-
-export interface FocusSummaryActivity {
-  kind: "focusSummary";
-  id: string;
-  priority: number;
-  count: number;
-  /** App names, most frequent first. */
-  apps: string[];
 }
 
 export interface FocusActivity {
@@ -257,10 +278,9 @@ export interface CalendarAlertActivity {
 }
 
 export type Activity =
-  | SessionActivity
   | MeetingActivity
-  | FocusSummaryActivity
   | TextCopiedActivity
+  | GreetingActivity
   | UpdateActivity
   | MicActivity
   | TimerActivity
@@ -275,6 +295,8 @@ export type Activity =
   | BluetoothActivity
   | ShelfActivity
   | DownloadActivity
+  | DownloadStartedActivity
+  | FileOpActivity
   | ChromeDownloadActivity
   | GmailActivity
   | AntigravityTaskActivity
@@ -290,12 +312,14 @@ export type StatusActivity =
   | BluetoothActivity
   | ShelfActivity
   | DownloadActivity
+  | DownloadStartedActivity
+  | FileOpActivity
   | ChromeDownloadActivity
   | GmailActivity
   | AntigravityTaskActivity
   | CallActivity
-  | FocusSummaryActivity
   | TextCopiedActivity
+  | GreetingActivity
   | MicActivity
   | BrightnessActivity;
 
@@ -307,12 +331,14 @@ const STATUS_KINDS = new Set<string>([
   "bluetooth",
   "shelf",
   "download",
+  "downloadStarted",
+  "fileOp",
   "chromeDownload",
   "gmail",
   "antigravityTask",
   "call",
-  "focusSummary",
   "textCopied",
+  "greeting",
   "mic",
   "brightness",
 ]);

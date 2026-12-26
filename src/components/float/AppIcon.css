@@ -12,3 +12,29 @@
   line-height: 1;
   color: rgba(255, 255, 255, 0.92);
 }
+
+/* What is happening, as a badge on the icon of the app it comes from. */
+.origin-icon {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.origin-mark {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #000;
+}
+
+.origin-mark svg {
+  width: 10px;
+  height: 10px;
+  stroke-width: 3;
+}

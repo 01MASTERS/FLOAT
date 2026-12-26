@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, CheckCircle2, Target, X } from "lucide-react";
-import { focus } from "../../activities/focusStore";
+import { Check, CheckCircle2, X } from "lucide-react";
 import { Task, taskList, useTasks } from "../../activities/tasksStore";
 import { NotesView } from "./NotesView";
 import "./TasksView.css";
@@ -209,21 +208,6 @@ export const TasksView: React.FC<{ mode?: TasksMode; noteId?: string | null }> =
                         >
                           {t.title}
                         </span>
-                      )}
-                      {!isEditing && (
-                        <button
-                          type="button"
-                          className="task-remove task-focus"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            focus.start(t.title, 25, t.id);
-                          }}
-                          data-no-drag="true"
-                          aria-label="Focus on this for 25 minutes"
-                          title="Focus on this for 25 minutes"
-                        >
-                          <Target size={12} strokeWidth={2.4} />
-                        </button>
                       )}
                       <button
                         type="button"

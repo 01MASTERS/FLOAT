@@ -247,6 +247,7 @@ export const MediaWidgetSurface: React.FC<Props> = ({ media, multiState, onSelec
       <div className="media-info-layout">
         <motion.div 
           layoutId="media-art" 
+          layoutDependency={layout}
           className={`media-art-container ${media.origin === 'extension' ? 'clickable' : ''}`}
           title={media.origin === 'extension' ? `Jump to ${cleanSourceName(media.source, media.platform)} tab` : undefined}
           onClick={() => {
@@ -276,7 +277,7 @@ export const MediaWidgetSurface: React.FC<Props> = ({ media, multiState, onSelec
         </motion.div>
 
         <div className="media-details">
-          <motion.div layoutId="media-text-container" className="media-text">
+          <motion.div layoutId="media-text-container" layoutDependency={layout} className="media-text">
             <AnimatePresence mode="popLayout" initial={false}>
               <motion.div
                 key={trackKey}

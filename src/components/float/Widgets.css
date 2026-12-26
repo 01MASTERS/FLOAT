@@ -79,6 +79,18 @@
   color: var(--float-text-secondary);
 }
 
+button.stat {
+  padding: 0;
+  border: none;
+  background: none;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+button.stat:hover .stat-label {
+  color: var(--text-1);
+}
+
 .stat-label {
   letter-spacing: 0.3px;
 }

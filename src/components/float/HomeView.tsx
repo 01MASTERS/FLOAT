@@ -7,6 +7,9 @@ import { useHomeCalendarEvent } from "../../services/calendar";
 import { useTasks } from "../../activities/tasksStore";
 import { loadSettings, subscribeToSettings } from "../../services/settings";
 import { MusicWaves } from "./MusicWaves";
+import { timeText, useClock } from "./clock";
+import { holidayOn } from "../../services/holidays";
+import { HolidayIcon } from "./HolidayIcon";
 import "./HomeView.css";
 
 interface HomeViewProps {
@@ -17,17 +20,6 @@ interface HomeViewProps {
   onOpenCalendar?: () => void;
   onOpenWeather?: () => void;
 }
-
-function useNow(everyMs: number): Date {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), everyMs);
-    return () => clearInterval(timer);
-  }, [everyMs]);
-  return now;
-}
-
-const timeOf = (d: Date) => d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
 /**
  * Focused Home: the player (or a large clock when nothing plays) and one
@@ -41,8 +33,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenCalendar,
   onOpenWeather,
 }) => {
-  const now = useNow(10_000);
+  const { now, seconds } = useClock();
   const playing = !!media?.hasMedia;
+  const holiday = holidayOn(now);
   const [waves, setWaves] = useState(() => loadSettings().musicWaves);
   useEffect(() => subscribeToSettings((s) => setWaves(s.musicWaves)), []);
 
@@ -60,15 +53,22 @@ export const HomeView: React.FC<HomeViewProps> = ({
           />
         ) : (
           <div className="home-clock">
-            <span className="home-clock-time">{timeOf(now)}</span>
+            <span className="home-clock-time">{timeText(now, seconds)}</span>
             <span className="home-clock-date">
               {now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}
             </span>
+            {holiday && (
+              <span className="home-holiday">
+                <HolidayIcon icon={holiday.icon} size={15} />
+                {holiday.name}
+              </span>
+            )}
           </div>
         )}
       </div>
       <HomeLine
         now={now}
+        seconds={seconds}
         showTime={playing}
         onOpenTasks={onOpenTasks}
         onOpenCalendar={onOpenCalendar}
@@ -80,6 +80,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
 interface HomeLineProps {
   now: Date;
+  seconds: boolean;
   showTime: boolean;
   onOpenTasks: () => void;
   onOpenCalendar?: () => void;
@@ -89,6 +90,7 @@ interface HomeLineProps {
 /** time · weather · the next event or task. */
 const HomeLine: React.FC<HomeLineProps> = ({
   now,
+  seconds,
   showTime,
   onOpenTasks,
   onOpenCalendar,
@@ -99,7 +101,7 @@ const HomeLine: React.FC<HomeLineProps> = ({
 
   return (
     <div className="home-line">
-      {showTime && <span className="home-line-time">{timeOf(now)}</span>}
+      {showTime && <span className="home-line-time">{timeText(now, seconds)}</span>}
       <WeatherChip onClick={onOpenWeather} />
       {matched ? (
         <button
@@ -149,7 +151,7 @@ const HomeLine: React.FC<HomeLineProps> = ({
         showTime && (
           <span className="home-line-next">
             <span className="home-line-text muted">
-              {now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}
+              {holidayOn(now)?.name ?? now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}
             </span>
           </span>
         )

@@ -4,6 +4,8 @@
   flex-direction: column;
   min-height: 0;
   overflow-y: auto;
+  /* Rows leave sideways; without this the list would offer to scroll after them. */
+  overflow-x: hidden;
   margin-right: calc(var(--s-2) * -1);
   padding-right: var(--s-2);
 }
@@ -71,7 +73,6 @@
   white-space: nowrap;
   font-size: var(--t-caption);
   color: var(--text-3);
-  transition: opacity 0.15s ease;
 }
 
 .notif-body {
@@ -85,10 +86,8 @@
 }
 
 .notif-dismiss {
-  position: absolute;
-  top: 7px;
-  right: 8px;
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
   width: 20px;
@@ -98,17 +97,17 @@
   border-radius: 50%;
   background: var(--fill-3);
   color: var(--text-1);
-  opacity: 0;
+  opacity: 0.55;
   cursor: pointer;
-  transition: opacity 0.15s ease;
+  transition: opacity 0.15s ease, transform 0.12s ease;
 }
 
 .notif-row:hover .notif-dismiss {
   opacity: 1;
 }
 
-.notif-row:hover .notif-meta {
-  opacity: 0;
+.notif-dismiss:active {
+  transform: scale(0.88);
 }
 
 .notifs-header {
@@ -140,20 +139,6 @@
   text-align: center;
 }
 
-.notif-click-row {
-  width: 100%;
-  border: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  align-items: center;
-}
-
-.notif-click-row:hover .notif-meta {
-  opacity: 1;
-}
-
 .notif-badge-icon {
   display: flex;
   align-items: center;
@@ -166,32 +151,23 @@
   color: var(--text-1);
 }
 
-.notif-badge-icon.gmail {
-  color: #ff6961;
-  background: rgba(255, 69, 58, 0.14);
-}
-
 .notif-badge-icon.download {
   color: #0a84ff;
   background: rgba(10, 132, 255, 0.16);
 }
 
-.notif-ext {
-  flex-shrink: 0;
-  color: var(--text-3);
+.origin-mark .notif-badge-icon {
+  width: 14px;
+  height: 14px;
+  background: none;
 }
 
 .notif-live-row {
   align-items: center;
 }
 
-.notif-live-row:hover .notif-meta {
-  opacity: 1;
-}
-
 .notif-dismiss.always {
   opacity: 1;
-  position: static;
 }
 
 .notif-progress-track {
@@ -215,4 +191,73 @@
 
 .notif-progress-fill.paused {
   background: var(--text-3);
+}
+
+/* ---- Replying (WhatsApp and others with a reply box) ---- */
+.notif-reply-open {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 2px 9px;
+  border: none;
+  border-radius: 999px;
+  background: var(--fill-2);
+  color: var(--text-1);
+  font: inherit;
+  font-size: var(--t-caption);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.notif-reply-open:hover {
+  background: var(--fill-3);
+}
+
+.notif-reply {
+  display: flex;
+  gap: 6px;
+  margin-top: 5px;
+}
+
+.notif-reply input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 10px;
+  border: 1px solid var(--fill-3);
+  border-radius: 999px;
+  outline: none;
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--text-1);
+  font: inherit;
+  font-size: var(--t-footnote);
+  user-select: text;
+}
+
+.notif-reply input:focus {
+  border-color: var(--green);
+}
+
+.notif-reply button {
+  padding: 0 13px;
+  border: none;
+  border-radius: 999px;
+  background: var(--green);
+  color: #06250f;
+  font: inherit;
+  font-size: var(--t-caption);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.notif-reply button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.notif-reply-error {
+  margin-top: 3px;
+  font-size: var(--t-caption);
+  color: var(--red);
 }

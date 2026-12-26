@@ -1,11 +1,16 @@
 import React from "react";
-import { AntigravityTaskActivity, BatteryActivity, ChromeDownloadActivity, DownloadActivity, GmailActivity, StatusActivity } from "../../activities/types";
+import { AntigravityTaskActivity, BatteryActivity, ChromeDownloadActivity, DownloadActivity, FileOpActivity, GmailActivity, StatusActivity } from "../../activities/types";
 import { TimerIcon } from "./Timer";
 import { TrayIcon } from "./Shelf";
 import { formatTimer } from "../../activities/timerStore";
-import { AlertCircle, ArrowDownToLine, BellDot, Bluetooth, CheckCircle2, FolderOpen, Headphones, Loader2, Mail, Mic, MicOff, Moon, Pause, Phone, Play, ScanText, Share2, Speaker, Sun, Zap } from "lucide-react";
+import { AlertCircle, Archive, ArrowDownToLine, Bluetooth, CheckCircle2, Copy, FolderInput, FolderOpen, Headphones, Mic, MicOff, Moon, Pause, Phone, Play, ScanText, Share2, PackageOpen, Speaker, Sun, Trash2, Zap } from "lucide-react";
+import { HolidayIcon } from "./HolidayIcon";
+import { Letters } from "./Letters";
+import { say } from "../../services/messages";
 import { controlChromeDownload, openBrowserUrl, openDownload } from "../../platform";
-import { AppIcon } from "./AppIcon";
+import { AppIcon, GmailIcon, OriginIcon } from "./AppIcon";
+import { agentOf, AgentPet } from "./AgentMark";
+import { Elapsed } from "./Elapsed";
 import "./StatusHud.css";
 
 function formatRemainingTime(sec?: number): string | null {
@@ -40,7 +45,9 @@ export const StatusHud: React.FC<{ activity: StatusActivity }> = ({ activity }) 
     case "privacy":
       return (
         <div className="status-hud">
-          <span className={`status-hud-dot ${activity.device}`} />
+          <OriginIcon app={activity.appId}>
+            <span className={`status-hud-dot ${activity.device}`} />
+          </OriginIcon>
           <span className="status-hud-label">
             {activity.device === "camera" ? "Camera" : "Microphone"} {activity.app ? "in use" : "off"}
           </span>
@@ -52,7 +59,7 @@ export const StatusHud: React.FC<{ activity: StatusActivity }> = ({ activity }) 
         <div className="status-hud">
           <TimerIcon />
           <span className="status-hud-label">Timer done</span>
-          <span className="status-hud-detail">{formatTimer(activity.durationMs)}</span>
+          <span className="status-hud-detail">{say.timer(activity.durationMs) ?? formatTimer(activity.durationMs)}</span>
         </div>
       );
     case "brightness":
@@ -76,21 +83,25 @@ export const StatusHud: React.FC<{ activity: StatusActivity }> = ({ activity }) 
     case "bluetooth": {
       const isHeadphones = activity.isHeadphones ?? isHeadphoneDevice(activity.device);
       const isSpeaker = !isHeadphones && /speaker/i.test(activity.device);
-      const label = isHeadphones
+      const label = activity.connecting
+        ? "Connecting…"
+        : isHeadphones
         ? (activity.connected ? "Headphones Connected" : "Headphones Disconnected")
         : isSpeaker
         ? (activity.connected ? "Speakers Connected" : "Speakers Disconnected")
         : (activity.connected ? "Connected" : "Disconnected");
 
       return (
-        <div className={`status-hud audio-device-hud ${isHeadphones ? "headphones-active" : ""}`}>
-          {isHeadphones ? (
-            <Headphones className="status-hud-icon headphones" strokeWidth={2.2} />
-          ) : isSpeaker ? (
-            <Speaker className="status-hud-icon speaker" strokeWidth={2.2} />
-          ) : (
-            <Bluetooth className="status-hud-icon bluetooth" strokeWidth={2.2} />
-          )}
+        <div className={`status-hud audio-device-hud ${isHeadphones && !activity.connecting ? "headphones-active" : ""}`}>
+          <span key={String(activity.connecting)} className={`bt-signal ${activity.connecting ? "searching" : activity.connected ? "landed" : ""}`}>
+            {isHeadphones ? (
+              <Headphones className="status-hud-icon headphones" strokeWidth={2.2} />
+            ) : isSpeaker ? (
+              <Speaker className="status-hud-icon speaker" strokeWidth={2.2} />
+            ) : (
+              <Bluetooth className="status-hud-icon bluetooth" strokeWidth={2.2} />
+            )}
+          </span>
           <span className="status-hud-label">{label}</span>
           <span className="status-hud-detail" title={activity.device}>
             {cleanDeviceName(activity.device)}
@@ -101,6 +112,20 @@ export const StatusHud: React.FC<{ activity: StatusActivity }> = ({ activity }) 
     }
     case "download":
       return <DownloadHud activity={activity} />;
+    case "downloadStarted":
+      return (
+        <div className="status-hud">
+          <OriginIcon app={activity.app}>
+            <ArrowDownToLine className="status-hud-icon download dropping" strokeWidth={2.2} />
+          </OriginIcon>
+          <span className="status-hud-label">Download started</span>
+          <span className="status-hud-detail status-hud-file" title={activity.name}>
+            {activity.name}
+          </span>
+        </div>
+      );
+    case "fileOp":
+      return <FileOpHud activity={activity} />;
     case "chromeDownload":
       return <ChromeDownloadHud activity={activity} />;
     case "gmail":
@@ -118,6 +143,13 @@ export const StatusHud: React.FC<{ activity: StatusActivity }> = ({ activity }) 
           <span className="status-hud-label">{activity.muted ? "Microphone off" : "Microphone on"}</span>
         </div>
       );
+    case "greeting":
+      return (
+        <div className="status-hud greeting-hud">
+          <HolidayIcon icon={activity.icon} className="status-hud-icon greeting" />
+          <Letters text={activity.text} className="greeting-text" />
+        </div>
+      );
     case "textCopied":
       return (
         <div className="status-hud">
@@ -128,16 +160,6 @@ export const StatusHud: React.FC<{ activity: StatusActivity }> = ({ activity }) 
               {activity.lines > 1 ? `${activity.lines} lines` : activity.preview}
             </span>
           )}
-        </div>
-      );
-    case "focusSummary":
-      return (
-        <div className="status-hud">
-          <BellDot className="status-hud-icon focus" strokeWidth={2.2} />
-          <span className="status-hud-label">
-            {activity.count} {activity.count === 1 ? "notification" : "notifications"} while you focused
-          </span>
-          <span className="status-hud-detail">{activity.apps.slice(0, 2).join(", ")}</span>
         </div>
       );
     case "call":
@@ -195,13 +217,15 @@ const ChromeDownloadHud: React.FC<{ activity: ChromeDownloadActivity }> = ({ act
 
   return (
     <div className="status-hud live-progress-hud">
-      {done ? (
-        <CheckCircle2 className="status-hud-icon task-done" strokeWidth={2.2} />
-      ) : failed ? (
-        <AlertCircle className="status-hud-icon task-failed" strokeWidth={2.2} />
-      ) : (
-        <ArrowDownToLine className="status-hud-icon download" strokeWidth={2.2} />
-      )}
+      <OriginIcon app={activity.app}>
+        {done ? (
+          <CheckCircle2 className="status-hud-icon task-done" strokeWidth={2.2} />
+        ) : failed ? (
+          <AlertCircle className="status-hud-icon task-failed" strokeWidth={2.2} />
+        ) : (
+          <ArrowDownToLine className="status-hud-icon download" strokeWidth={2.2} />
+        )}
+      </OriginIcon>
       <div className="status-hud-progress-col">
         <div className="status-hud-progress-top">
           <span className="status-hud-label status-hud-file" title={activity.name}>
@@ -234,6 +258,34 @@ const ChromeDownloadHud: React.FC<{ activity: ChromeDownloadActivity }> = ({ act
   );
 };
 
+export const FILE_OP_ICONS = { copy: Copy, move: FolderInput, delete: Trash2, extract: PackageOpen, compress: Archive, other: FolderOpen };
+
+/** Files being copied, moved, extracted... with the progress Windows reports. */
+const FileOpHud: React.FC<{ activity: FileOpActivity }> = ({ activity: { op, others, done } }) => {
+  const Icon = done ? CheckCircle2 : FILE_OP_ICONS[op.kind];
+  const state = done ? "Done" : [op.percent != null ? `${op.percent}%` : null, op.left, others > 0 ? `+${others} more` : null].filter(Boolean).join(" · ");
+  return (
+    <div className="status-hud live-progress-hud">
+      <OriginIcon app={op.app}>
+        <Icon className={`status-hud-icon ${done ? "task-done" : "download"}`} strokeWidth={2.2} />
+      </OriginIcon>
+      <div className="status-hud-progress-col">
+        <div className="status-hud-progress-top">
+          <span className="status-hud-label status-hud-file" title={op.title}>
+            {op.title}
+          </span>
+          <span className="status-hud-sublabel">{state || "Starting…"}</span>
+        </div>
+        {!done && (
+          <div className="status-hud-mini-track">
+            <span className="status-hud-mini-fill download" style={{ width: `${Math.max(4, op.percent ?? 0)}%` }} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
 const GmailHud: React.FC<{ activity: GmailActivity }> = ({ activity }) => (
   <button
     type="button"
@@ -245,7 +297,7 @@ const GmailHud: React.FC<{ activity: GmailActivity }> = ({ activity }) => (
     data-no-drag="true"
     title={`Open email: ${activity.subject}`}
   >
-    <Mail className="status-hud-icon gmail" strokeWidth={2.2} />
+    <GmailIcon size={22} />
     <div className="status-hud-text-col status-hud-grow">
       <span className="status-hud-label status-hud-file">{activity.subject}</span>
       <span className="status-hud-sublabel">{activity.from}</span>
@@ -259,22 +311,21 @@ const AntigravityTaskHud: React.FC<{ activity: AntigravityTaskActivity }> = ({ a
   const count = `${activity.steps.filter((s) => s.status === "completed").length}/${activity.steps.length}`;
   const done = activity.status === "done";
   const failed = activity.status === "failed";
+  const agent = agentOf(activity.taskId);
+  const elapsedMs = activity.startedAt === null ? 0 : (activity.endedAt ?? Date.now()) - activity.startedAt;
+  // The same words for the same run; a new request gets new ones.
+  const seed = `${activity.taskId}${activity.startedAt}`;
   return (
-    <div className="status-hud live-progress-hud">
-      {done ? (
-        <CheckCircle2 className="status-hud-icon task-done" strokeWidth={2.2} />
-      ) : failed ? (
-        <AlertCircle className="status-hud-icon task-failed" strokeWidth={2.2} />
-      ) : (
-        <Loader2 className="status-hud-icon task-run spin" strokeWidth={2.4} />
-      )}
+    <div className={`status-hud live-progress-hud agent-${agent}`}>
+      {/* Keyed by what it is doing, so each new action gets it moving again. */}
+      <AgentPet key={`${activity.status}:${activity.detail}:${count}`} agent={agent} mood={done ? "done" : failed ? "failed" : "working"} height={20} />
       <div className="status-hud-progress-col">
         <div className="status-hud-progress-top">
           <span className="status-hud-label status-hud-file" title={activity.title}>
             {activity.title}
           </span>
           <span className="status-hud-sublabel">
-            {done ? "Done" : failed ? "Failed" : activity.steps.length > 0 ? `${count}${doing ? ` · ${doing.title}` : ""}` : pct != null ? `${pct}%` : activity.detail || "Running"}
+            {done ? say.done({ elapsedMs, steps: activity.steps.length }, seed) : failed ? say.failed(seed) : activity.steps.length > 0 ? `${count}${doing ? ` · ${doing.title}` : ""}` : pct != null ? `${pct}%` : activity.detail || say.working(agent, elapsedMs, seed)}
           </span>
         </div>
         {!done && !failed && pct != null && (
@@ -283,6 +334,7 @@ const AntigravityTaskHud: React.FC<{ activity: AntigravityTaskActivity }> = ({ a
           </div>
         )}
       </div>
+      <Elapsed since={activity.startedAt} until={activity.endedAt} className="status-hud-elapsed" />
     </div>
   );
 };
@@ -291,7 +343,9 @@ const DownloadHud: React.FC<{ activity: DownloadActivity }> = ({ activity }) => 
   const Icon = activity.nearby ? Share2 : ArrowDownToLine;
   return (
     <div className="status-hud">
-      <Icon className="status-hud-icon download" strokeWidth={2.2} />
+      <OriginIcon app={activity.nearby ? null : activity.app}>
+        <Icon className="status-hud-icon download" strokeWidth={2.2} />
+      </OriginIcon>
       <span className="status-hud-label">{activity.nearby ? "Received" : "Downloaded"}</span>
       <span className="status-hud-detail status-hud-file" title={activity.name}>
         {activity.name}
@@ -344,7 +398,7 @@ export const SunIcon: React.FC<{ className?: string }> = ({ className = "" }) =>
 const BatteryHud: React.FC<{ activity: BatteryActivity }> = ({ activity }) => {
   const { percent, charging, low, lifeTime } = activity;
   const tone = charging ? "charging" : low ? "low" : "";
-  const remaining = !charging ? formatRemainingTime(lifeTime) : null;
+  const remaining = (!charging && formatRemainingTime(lifeTime)) || say.battery(activity);
   const label = charging
     ? percent >= 100
       ? "Fully Charged"

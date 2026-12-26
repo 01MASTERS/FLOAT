@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Bell, Calendar, CircleCheck, CloudSun, House, Inbox, ListChecks, Search, SlidersHorizontal, Timer } from "lucide-react";
 import { MediaSession, MultiSessionState } from "../../platform/media";
-import { AntigravityTaskItem, ChromeDownloadItem, getPasteHotkey, getSearchHotkey, MailStatus, NotificationItem, openSettingsWindow } from "../../platform";
+import { AntigravityTaskItem, ChromeDownloadItem, FileOp, getPasteHotkey, getSearchHotkey, MailStatus, NotificationItem, openSettingsWindow } from "../../platform";
 import { HomeView } from "./HomeView";
 import { CalendarView } from "./CalendarView";
 import { TrayView } from "./TrayView";
@@ -14,6 +14,7 @@ import { AgentsView } from "./AgentsView";
 import { ControlsView } from "./ControlCenter";
 import { SearchView } from "./SearchView";
 import { PasteView } from "./PasteView";
+import { WinterScene } from "./Winter";
 import { shouldShowWelcome, Welcome } from "./Welcome";
 import "./ui.css";
 import "./FloatSurface.css";
@@ -28,10 +29,15 @@ interface FloatSurfaceProps {
   onDismissNotification?: (id: number) => void;
   onClearAllNotifications?: () => void;
   chromeDownloads?: ChromeDownloadItem[];
+  fileOps?: FileOp[];
   antigravityTasks?: AntigravityTaskItem[];
   mail?: MailStatus | null;
   onClearMail?: () => void;
+  onDismissMail?: (id: string) => void;
+  /** The brightness slider is being dragged: show the screen behind the panel. */
+  onPeek?: (peeking: boolean) => void;
   focusActive?: boolean;
+  christmas?: boolean;
   /** Switch to a tab from outside (the search hotkey); a new nonce re-applies it. */
   request?: SurfaceRequest | null;
   onTabChange?: (tab: SurfaceTab) => void;
@@ -42,6 +48,8 @@ export interface SurfaceRequest {
   nonce: number;
   query?: string;
   forceWhatsNew?: boolean;
+  /** Notifications: open the reply box of this one. */
+  replyTo?: number;
 }
 
 export type SurfaceTab = "paste" | "search" | "home" | "calendar" | "tray" | "tasks" | "timer" | "weather" | "agents" | "notifications" | "controls";
@@ -54,7 +62,7 @@ const TABS: Record<BarTab, { label: string; Icon: React.ComponentType<{ size?: n
   calendar: { label: "Calendar", Icon: Calendar },
   tray: { label: "Tray", Icon: Inbox },
   tasks: { label: "Tasks & Notes", Icon: CircleCheck },
-  timer: { label: "Focus & Timer", Icon: Timer },
+  timer: { label: "Timer & Stopwatch", Icon: Timer },
   weather: { label: "Weather", Icon: CloudSun },
   agents: { label: "Agents & Builds", Icon: ListChecks },
   notifications: { label: "Notifications", Icon: Bell },
@@ -77,10 +85,14 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
   onDismissNotification = () => {},
   onClearAllNotifications = () => {},
   chromeDownloads = [],
+  fileOps = [],
   antigravityTasks = [],
   mail = null,
   onClearMail = () => {},
+  onDismissMail = () => {},
+  onPeek = () => {},
   focusActive = false,
+  christmas = false,
   request = null,
   onTabChange,
 }) => {
@@ -154,7 +166,7 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
       >
         <Icon size={16} strokeWidth={2} />
         {(tab === "notifications"
-          ? notifications.length > 0 || chromeDownloads.length > 0 || (mail?.unreadCount ?? 0) > 0
+          ? notifications.length > 0 || chromeDownloads.length > 0 || fileOps.length > 0 || (mail?.unreadCount ?? 0) > 0
           : tab === "agents" && antigravityTasks.some((t) => t.status === "running")) && <span className="float-nav-badge" />}
       </button>
     );
@@ -214,8 +226,11 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
             onDismiss={onDismissNotification}
             onClearAll={onClearAllNotifications}
             chromeDownloads={chromeDownloads}
+            fileOps={fileOps}
             mail={mail}
             onClearMail={onClearMail}
+            onDismissMail={onDismissMail}
+            replyTo={request?.replyTo}
             onOpenSettings={(section) => {
               openSettingsWindow(section);
               onCollapse();
@@ -236,6 +251,7 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
         return (
           <ControlsView
             focusActive={focusActive}
+            onPeek={onPeek}
             onOpenSettings={() => {
               // Settings is its own window; the island steps aside.
               openSettingsWindow();
@@ -247,7 +263,8 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
   })();
 
   return (
-    <motion.div layoutId="island-glass" className="float-surface-content island-glass">
+    <div className="float-surface-content island-glass">
+      {christmas && <WinterScene full={activeTab === "home" && !welcome && !media?.hasMedia} />}
       <motion.div
         className="float-surface-top-bar"
         initial={{ opacity: 0, filter: "blur(10px)" }}
@@ -289,7 +306,7 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
           </motion.div>
         </AnimatePresence>
       </motion.div>
-    </motion.div>
+    </div>
   );
 };
 

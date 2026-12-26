@@ -56,6 +56,11 @@ pub struct PrivacyPayload {
     /// Display name of an app using the microphone, if any.
     microphone: Option<String>,
     camera: Option<String>,
+    /// What `get_app_icon` knows those apps by.
+    #[serde(rename = "microphoneApp")]
+    microphone_app: Option<String>,
+    #[serde(rename = "cameraApp")]
+    camera_app: Option<String>,
 }
 
 // --- Volume ------------------------------------------------------------------
@@ -163,8 +168,18 @@ fn display_name(key: &str, packaged: bool) -> String {
     }
 }
 
-/// An app currently using the capability: started and not yet stopped.
-fn app_in_use(capability: &str) -> Option<String> {
+/// The same key as an id for the app's icon: a path, or an AppUserModelId.
+fn icon_id(key: &str, packaged: bool) -> String {
+    if packaged {
+        format!("{key}!App")
+    } else {
+        key.replace('#', "\\")
+    }
+}
+
+/// An app currently using the capability (its name and icon id): started and
+/// not yet stopped.
+fn app_in_use(capability: &str) -> Option<(String, String)> {
     let root = RegKey::open(HKEY_CURRENT_USER, &format!(r"{}\{}", CONSENT_STORE, capability))?;
     let in_use = |key: &RegKey, sub: &str| {
         key.qword(sub, "LastUsedTimeStop") == Some(0) && key.qword(sub, "LastUsedTimeStart").unwrap_or(0) != 0
@@ -173,21 +188,20 @@ fn app_in_use(capability: &str) -> Option<String> {
         if sub == "NonPackaged" {
             if let Some(np) = RegKey::open(root.0, "NonPackaged") {
                 if let Some(app) = np.subkeys().into_iter().find(|s| in_use(&np, s)) {
-                    return Some(display_name(&app, false));
+                    return Some((display_name(&app, false), icon_id(&app, false)));
                 }
             }
         } else if in_use(&root, &sub) {
-            return Some(display_name(&sub, true));
+            return Some((display_name(&sub, true), icon_id(&sub, true)));
         }
     }
     None
 }
 
 fn read_privacy() -> PrivacyPayload {
-    PrivacyPayload {
-        microphone: app_in_use("microphone"),
-        camera: app_in_use("webcam"),
-    }
+    let (microphone, microphone_app) = app_in_use("microphone").unzip();
+    let (camera, camera_app) = app_in_use("webcam").unzip();
+    PrivacyPayload { microphone, camera, microphone_app, camera_app }
 }
 
 // --- Loop --------------------------------------------------------------------
@@ -339,6 +353,7 @@ mod tests {
     fn display_names() {
         assert_eq!(display_name(r"C:#Program Files#Zoom#bin#Zoom.exe", false), "Zoom");
         assert_eq!(display_name("Microsoft.WindowsCamera_8wekyb3d8bbwe", true), "WindowsCamera");
+        assert_eq!(icon_id(r"C:#Program Files#Zoom#bin#Zoom.exe", false), r"C:\Program Files\Zoom\bin\Zoom.exe");
     }
 
     /// Reads (never changes) the real consent store.

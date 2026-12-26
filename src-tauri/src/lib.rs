@@ -11,6 +11,7 @@ macro_rules! dlog {
 mod agents;
 mod appicon;
 mod autostart;
+mod audioout;
 mod backdrop;
 mod bridge;
 mod brightness;
@@ -21,12 +22,14 @@ mod connectivity;
 mod datastore;
 mod diag;
 mod downloads;
+mod fileops;
 mod focus;
 mod hotkeys;
 mod lyrics;
 mod media;
 mod micmute;
 mod notifications;
+mod origin;
 mod paste;
 mod search;
 mod settingswin;
@@ -72,6 +75,7 @@ pub fn run() {
             window::set_hide_in_fullscreen,
             window::set_auto_hide_trigger,
             window::reset_window_position,
+            window::user_idle_ms,
             window::get_island_attached,
             backdrop::set_backdrop,
             backdrop::glass_supported,
@@ -112,9 +116,16 @@ pub fn run() {
             search::search_icon,
             downloads::set_download_alerts,
             downloads::open_download,
+            downloads::demo_download,
             updater::check_for_update,
             updater::install_update,
             visualizer::set_visualizer_active,
+            audioout::audio_outputs,
+            audioout::set_audio_output,
+            audioout::audio_mixer,
+            audioout::set_app_volume,
+            audioout::spatial_formats,
+            audioout::set_spatial_format,
             volume::get_volume,
             volume::change_volume,
             volume::set_volume,
@@ -166,12 +177,14 @@ pub fn run() {
             bridge::get_mail,
             bridge::get_antigravity_tasks,
             bridge::dismiss_antigravity_task,
+            bridge::demo_task,
             bridge::save_companion_files,
             focus::get_focus_presence,
             notifications::notification_access,
             notifications::remove_notification,
             notifications::clear_all_notifications,
             notifications::open_notification_app,
+            notifications::reply_to_notification,
             notifications::get_active_notifications,
             appicon::get_app_icon
         ])
@@ -180,6 +193,7 @@ pub fn run() {
             shelf::init(app);
             search::init();
             downloads::init(app);
+            fileops::init(app);
             bridge::init(app);
             agents::init(app);
             if let Err(e) = window::init(app) {

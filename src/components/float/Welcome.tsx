@@ -19,6 +19,8 @@ import {
 } from "lucide-react";
 import { getHotkey, getPasteHotkey, getSearchHotkey, getTextHotkey, openSettingsWindow } from "../../platform";
 import { version } from "../../../package.json";
+import { loadSettings, saveSettings } from "../../services/settings";
+import { NameStep } from "./NameStep";
 import "./Welcome.css";
 
 // v3: shown again once for search and the new island look.
@@ -100,6 +102,8 @@ export const Welcome: React.FC<{ onDone: () => void; forceMode?: "welcome" | "wh
   }, []);
 
   const whatsNew = mode === "whats-new";
+  const [asking, setAsking] = useState(() => !whatsNew && !loadSettings().userName);
+  const name = loadSettings().userName;
   const tips: Tip[] = whatsNew
     ? (WHATS_NEW[release] ?? Object.values(WHATS_NEW)[0])
     : [
@@ -121,11 +125,22 @@ export const Welcome: React.FC<{ onDone: () => void; forceMode?: "welcome" | "wh
         },
       ];
 
+  if (asking) {
+    return (
+      <NameStep
+        onDone={(userName) => {
+          if (userName) saveSettings({ ...loadSettings(), userName });
+          setAsking(false);
+        }}
+      />
+    );
+  }
+
   return (
     <div className="view welcome">
       <div className="view-header">
         {whatsNew && <Sparkles className="welcome-badge" size={15} strokeWidth={2} />}
-        <span className="view-title">{whatsNew ? `What's new in FLOAT ${release}` : "Welcome to FLOAT"}</span>
+        <span className="view-title">{whatsNew ? `What's new in FLOAT ${release}` : name ? `Welcome, ${name}` : "Welcome to FLOAT"}</span>
         <span className="view-hint">{whatsNew ? "Thanks for updating" : hotkey ? `${hotkey} opens it from anywhere` : ""}</span>
         <button
           type="button"

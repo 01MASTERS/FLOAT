@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+- **Agents look like themselves.** Claude Code and Antigravity each have their own colour, icon (Antigravity's is the app's own) and a pixel pet that walks (or floats) along the progress bar as steps get done, in the island, the Agents tab and Settings.
+- **How long it has been at it.** A timer runs from your request, on the island, in the Agents tab and in Live Status; when it's done you see how long it took.
+- **Tokens.** Under an agent's steps: tokens used since your request, and how much the conversation holds.
+- **The step count matches Claude's.** Recent Claude Code versions log each request twice, and FLOAT counted both, so the island ran a step ahead.
+- **The tray's sound panel.** Controls › the device under the volume slider opens your outputs, spatial sound and a volume mixer with a slider for every app (click its icon to mute it), plus More volume settings. It replaces the Sound settings link.
+- **See the screen while you dim it.** Dragging the brightness slider hides the rest of the panel.
+- **File progress.** Copying, moving, deleting and extracting in Explorer, and 7-Zip and WinRAR jobs, show on the island with their percentage and time left, and under Activity › Files beside your downloads.
+- **Downloads say hello.** A pop-up when a download starts, with or without the browser extension. Open also works for files you saved outside Downloads.
+- **Reply to WhatsApp.** A WhatsApp message on the island has a Reply button, and so does each one under Activity: type, press Enter, and WhatsApp sends it to that chat. Works with any app whose Windows notification has a reply box.
+- **Tabs or one list.** Settings › Notifications › Activity tab: notifications, Gmail and downloads on separate tabs, or all in one list.
+- **Try it.** Settings › Live Status plays samples on the island: a Claude, Antigravity or build run, a download, and extracting, copying and moving files.
+- **Where it came from.** Downloads, file jobs and camera or microphone alerts carry the icon of the app behind them: Chrome, Edge, Explorer, WinRAR and so on. Mail carries Gmail's.
+- **Connecting, visibly.** Rings go out from a Bluetooth device while FLOAT waits for it to answer, in the list and on the island.
+- **No more trembling.** The island's content jumped by almost a pixel at every update of a download, a song or a timer. It now holds still.
+- **Clear one or all.** Every notification and email has its own ✕, always in sight. Clear all sweeps them away one after the other.
+- **Seconds.** Settings › Island › Show seconds.
+- **Christmas snow.** From December 15 to January 1 a little snow settles on the island and falls softly in the panel, with a few small Christmas trees beside the clock. Turn it off in Settings › Appearance.
+- **Holidays.** On holidays Home names the day and the island says something about it: New Year, Holi, Eid, Easter, Diwali, Christmas and more, plus India's and the US's own. All worked out on your PC.
+- **It asks your name.** On a new install FLOAT says hello and asks what to call you, then uses it when it greets you. Change it in Settings › General; it never leaves your PC.
+- **Messages that read the room.** FLOAT says hello when it starts and when you come back, about what is going on: a meeting in ten minutes, a low battery, an empty to-do list, rain, a third late night in a row, five days away. Each part of the day has its own lines, and it can drop by while you work, say after three hours without a break. It waits until you are at the PC and off a call, and doesn't repeat itself. Settings › Appearance › Friendly messages sets how often: off, only hellos, a few a day or every hour. Agents, timers and the battery have words of their own too. Also in Settings › Appearance.
+- **Task Manager.** Click CPU or RAM in Controls.
+- **Focus sessions are gone.** The Timer tab is just the timer and stopwatch. Your focus history file is left where it is.
+- **Links.** Updates, source and feedback now point to github.com/01MASTERS/FLOAT.
+
 ## 3.3.0
 
 - **Agents tab.** Every Claude Code and Antigravity run with its own checklist, live: what's done, what it's on now and what's left. The pill shows the step count, and a click on it opens the tab.

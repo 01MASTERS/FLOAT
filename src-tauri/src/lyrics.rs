@@ -8,7 +8,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 const API: &str = "https://lrclib.net/api";
-const USER_AGENT: &str = "FLOAT (https://github.com/Sahaj1207/FLOAT)";
+const USER_AGENT: &str = "FLOAT (https://github.com/01MASTERS/FLOAT)";
 
 #[derive(Clone, Serialize)]
 pub struct LyricLine {

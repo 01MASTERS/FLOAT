@@ -1,0 +1,134 @@
+/* Each agent's colour. Set on a container to theme everything inside it. */
+.agent-claude {
+  --agent: #d97757;
+  --agent-text: #eb9a7d;
+}
+
+.agent-antigravity {
+  --agent: #7c84ff;
+  --agent-text: #a9b0ff;
+}
+
+.agent-build {
+  --agent: #a78bfa;
+  --agent-text: #c4b3fc;
+}
+
+.agent-icon,
+.agent-pet {
+  flex-shrink: 0;
+  color: var(--agent);
+}
+
+.agent-pet {
+  overflow: visible;
+}
+
+.agent-pet * {
+  transform-box: fill-box;
+}
+
+/* Six rounds, then it rests; .lively goes on. */
+.agent-pet {
+  --pet-rounds: 6;
+}
+
+.agent-pet.lively {
+  --pet-rounds: infinite;
+}
+
+.agent-pet.agent-claude.working .pet-body {
+  animation: pet-bob 0.6s steps(2, jump-none) var(--pet-rounds) alternate;
+}
+
+.agent-pet.agent-claude.working .pet-legs {
+  animation: pet-step 0.6s steps(2, jump-none) var(--pet-rounds) alternate;
+}
+
+.agent-pet.agent-claude.working .pet-legs.b {
+  animation-direction: alternate-reverse;
+}
+
+.agent-pet.agent-claude.working .pet-arm.right {
+  animation: pet-wave 1.2s steps(2, jump-none) var(--pet-rounds) alternate;
+}
+
+.agent-pet.agent-antigravity.working .pet-body {
+  animation: pet-hover 1.2s ease-in-out var(--pet-rounds) alternate;
+}
+
+.agent-pet.agent-antigravity.working .pet-shadow {
+  transform-origin: 50% 50%;
+  animation: pet-shadow 1.2s ease-in-out var(--pet-rounds) alternate;
+}
+
+.agent-pet.working .pet-eyes {
+  transform-origin: 50% 50%;
+  animation: pet-blink 3.2s linear var(--pet-rounds);
+}
+
+.agent-pet.done .pet-body {
+  animation: pet-hop 0.42s cubic-bezier(0.3, 0, 0.4, 1) 4 alternate;
+}
+
+.agent-pet.failed .pet-body {
+  transform: translateY(1px) scaleY(0.85);
+  transform-origin: 50% 100%;
+  opacity: 0.7;
+}
+
+@keyframes pet-bob {
+  to {
+    transform: translateY(-0.6px);
+  }
+}
+
+@keyframes pet-step {
+  to {
+    transform: translateY(-1.2px);
+  }
+}
+
+@keyframes pet-wave {
+  to {
+    transform: translateY(-1.5px);
+  }
+}
+
+@keyframes pet-hover {
+  from {
+    transform: translateY(1px);
+  }
+  to {
+    transform: translateY(-1px);
+  }
+}
+
+@keyframes pet-shadow {
+  to {
+    transform: scaleX(0.6);
+  }
+}
+
+@keyframes pet-blink {
+  0%,
+  92%,
+  100% {
+    transform: none;
+  }
+  95% {
+    transform: scaleY(0.15);
+  }
+}
+
+@keyframes pet-hop {
+  to {
+    transform: translateY(-3px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-pet * {
+    animation: none !important;
+  }
+}

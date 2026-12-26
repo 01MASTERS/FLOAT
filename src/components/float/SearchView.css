@@ -117,10 +117,6 @@
   background: var(--orange);
 }
 
-.search-icon-tile.focus {
-  background: var(--focus);
-}
-
 .search-icon-tile.command {
   background: #48484a;
 }

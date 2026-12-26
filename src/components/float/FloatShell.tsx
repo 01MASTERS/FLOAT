@@ -31,6 +31,7 @@ import {
   subscribeToPower,
   subscribeToPrivacy,
   getPrivacyState,
+  subscribeToBluetoothAttempts,
   subscribeToBluetoothDevice,
   isGlassSupported,
   getBluetoothBattery,
@@ -38,6 +39,9 @@ import {
   subscribeToFileDrag,
   subscribeToBrightness,
   subscribeToDownloads,
+  subscribeToDownloadStarted,
+  subscribeToFileOps,
+  FileOp,
   getChromeDownloads,
   subscribeToChromeDownloads,
   subscribeToChromeDownloadCompleted,
@@ -71,12 +75,15 @@ import { useActivities } from "../../activities/useActivities";
 import { Activity, ActivityPriority, isStatusActivity } from "../../activities/types";
 import { useCalendarStore, extractMeetingLink, isToday } from "../../services/calendar";
 import { timer, useTimerState } from "../../activities/timerStore";
-import { focus, focusFinished, useFocusState } from "../../activities/focusStore";
 import { useNextEvent } from "./Widgets";
 import { MicOff } from "lucide-react";
 import { playChime } from "./Timer";
 import { shelf } from "./Shelf";
 import { islandPath } from "../../island/shape";
+import { isChristmasTime } from "../../services/messages";
+import { useHello } from "./useHello";
+import { playDemosOnRequest } from "../../services/demo";
+import { SnowCap, Snowfall } from "./Winter";
 import { shouldShowWelcome } from "./Welcome";
 import "./FloatShell.css";
 
@@ -103,6 +110,9 @@ const CORNER_SMOOTHING = 0.6;
 // Concave ears joining the docked notch to the screen edge.
 const EAR_SIZE = 7;
 const FLOATING_IDLE_WIDTH = 150;
+// Room for the Christmas tree, and for seconds beside the unread dot.
+const TREE_WIDTH = 20;
+const SECONDS_WIDTH = 14;
 const FLOATING_IDLE_HEIGHT = 36;
 // The detached pill (default shape) docks a few px below the screen edge,
 // like the Dynamic Island on iPhone and the new MacBook Pro.
@@ -110,13 +120,27 @@ const PILL_DOCK_TOP = 6;
 const SURFACE_WIDTH = 580;
 const MAIL_CLEARED_KEY = "float_mail_cleared_at_v1";
 
-/** Clear all on the Gmail tab only hides mail here: FLOAT can't mark it read.
+const MAIL_HIDDEN_KEY = "float_mail_hidden_v1";
+// Gmail lists 20 at a time, so older ids than this can't come back.
+const MAIL_HIDDEN_MAX = 100;
+
+function loadHiddenMail(): string[] {
+  try {
+    const ids = JSON.parse(localStorage.getItem(MAIL_HIDDEN_KEY) ?? "[]");
+    return Array.isArray(ids) ? ids : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Clearing mail, one or all, only hides it here: FLOAT can't mark it read.
  *  By time, not id: Gmail lists the newest 20, so older mail would slide back in.
  *  shortcut: once cleared, the count stops at those 20; have Gmail count from a date if that matters. */
-function hideClearedMail(mail: MailStatus | null, clearedAt: number): MailStatus | null {
-  if (!mail || !clearedAt) return mail;
-  const messages = mail.messages.filter((m) => m.receivedMs > clearedAt);
-  return { ...mail, messages, unreadCount: messages.length };
+function hideClearedMail(mail: MailStatus | null, clearedAt: number, hidden: string[]): MailStatus | null {
+  if (!mail || (!clearedAt && hidden.length === 0)) return mail;
+  const messages = mail.messages.filter((m) => m.receivedMs > clearedAt && !hidden.includes(m.id));
+  const unreadCount = clearedAt ? messages.length : mail.unreadCount - (mail.messages.length - messages.length);
+  return { ...mail, messages, unreadCount };
 }
 const SURFACE_HEIGHT = 244;
 // Agents: room for a whole checklist at a glance.
@@ -134,10 +158,16 @@ const BUBBLE_GAP = 8;
 // Long enough for the morph spring to settle before hit regions shrink.
 const MORPH_SETTLE_MS = 700;
 const NOTIFICATION_DWELL_MS = 3500;
+const NOTIFICATION_REPLY_DWELL_MS = 6000;
 const VOLUME_HUD_MS = 1600;
 const STATUS_HUD_MS = 2600;
+// FLOAT waits this long for a Bluetooth device to answer (connectivity.rs), plus a margin.
+const BT_CONNECTING_MS = 20_000;
 const TIMER_DONE_MS = 10_000;
 const DOWNLOAD_MS = 7000;
+const DOWNLOAD_STARTED_MS = 3500;
+// A progress window that closes this far along finished, rather than was cancelled.
+const FILE_OP_DONE_PERCENT = 95;
 // A call banner stays until the call's notification goes away, at most this long.
 const CALL_MAX_MS = 45_000;
 // A download within this long of a Nearby Share notification came from it.
@@ -216,10 +246,14 @@ const FloatShell: React.FC = () => {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const notificationsRef = useRef<NotificationItem[]>([]);
   const [chromeDownloads, setChromeDownloads] = useState<ChromeDownloadItem[]>([]);
+  const [fileOps, setFileOps] = useState<FileOp[]>([]);
+  const fileOpsRef = useRef<FileOp[]>([]);
+  const seenDownloadsRef = useRef<Set<string>>(new Set());
   const [antigravityTasks, setAntigravityTasks] = useState<AntigravityTaskItem[]>([]);
   const [mail, setMail] = useState<MailStatus | null>(null);
   const [mailClearedAt, setMailClearedAt] = useState(() => Number(localStorage.getItem(MAIL_CLEARED_KEY)) || 0);
-  const shownMail = useMemo(() => hideClearedMail(mail, mailClearedAt), [mail, mailClearedAt]);
+  const [hiddenMail, setHiddenMail] = useState(loadHiddenMail);
+  const shownMail = useMemo(() => hideClearedMail(mail, mailClearedAt, hiddenMail), [mail, mailClearedAt, hiddenMail]);
   const seenMailIdsRef = useRef<Set<string> | null>(null);
   const prevTaskStatusesRef = useRef<Map<string, string>>(new Map());
   const downloadsPausedAt = useRef<Map<string, number>>(new Map());
@@ -267,6 +301,10 @@ const FloatShell: React.FC = () => {
   }, []);
   const pasteShowingRef = useRef(false);
   const [surfaceTab, setSurfaceTab] = useState<SurfaceTab>("home");
+  // Dragging the brightness slider: only the slider stays, so you see the screen.
+  const [peeking, setPeeking] = useState(false);
+  const peekingRef = useRef(peeking);
+  peekingRef.current = peeking;
 
   const visualModeRef = useRef(visualMode);
   visualModeRef.current = visualMode;
@@ -290,10 +328,6 @@ const FloatShell: React.FC = () => {
 
   // A running or paused timer / stopwatch is an ongoing activity.
   const timerState = useTimerState();
-  const session = useFocusState();
-  const sessionRef = useRef(session);
-  sessionRef.current = session;
-  const sessionDone = focusFinished(session);
 
   // --- Next meeting: in the island from 10 min before until 5 min after it starts.
   const nextEvent = useNextEvent();
@@ -313,24 +347,8 @@ const FloatShell: React.FC = () => {
     clock < nextEvent.start + 5 * 60_000;
   const meetingSoon = meetingLive && nextEvent!.start - clock <= 2 * 60_000;
 
-  // A meeting starting pauses a running focus session (once per meeting).
-  const pausedForRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!meetingLive || !nextEvent || clock < nextEvent.start || pausedForRef.current === meetingKey) return;
-    pausedForRef.current = meetingKey;
-    if (sessionRef.current.phase === "focus" && !sessionRef.current.paused) focus.pause("meeting");
-  }, [meetingLive, nextEvent, clock, meetingKey]);
-
   const ongoing = useMemo<Activity[]>(() => {
     const list: Activity[] = [];
-    if (session.phase !== "idle") {
-      list.push({
-        kind: "session",
-        id: "session",
-        priority: sessionDone ? ActivityPriority.sessionEnd : ActivityPriority.session,
-        state: session,
-      });
-    }
     if (meetingLive && nextEvent) {
       list.push({
         kind: "meeting",
@@ -354,6 +372,9 @@ const FloatShell: React.FC = () => {
         priority: ActivityPriority.chromeDownload,
       });
     }
+    if (fileOps.length > 0) {
+      list.push({ kind: "fileOp", id: `file-op:${fileOps[0].id}`, priority: ActivityPriority.fileOp, op: fileOps[0], others: fileOps.length - 1, done: false });
+    }
     // A script that died leaves its task running: stop showing it after a while.
     const runningTask = antigravityTasks.find((t) => t.status === "running" && clock - t.updatedAt < TASK_STALE_MS);
     if (runningTask) {
@@ -367,10 +388,12 @@ const FloatShell: React.FC = () => {
         progress: runningTask.progress,
         detail: runningTask.detail,
         steps: runningTask.steps,
+        startedAt: runningTask.startedAt,
+        endedAt: null,
       });
     }
     return list;
-  }, [timerState, session, sessionDone, meetingLive, meetingSoon, nextEvent, antigravityTasks, chromeDownloads, clock]);
+  }, [timerState, meetingLive, meetingSoon, nextEvent, antigravityTasks, chromeDownloads, fileOps, clock]);
   // Players and tabs keep a paused track for hours; the panel does too, but
   // the island only shows what is playing or was a moment ago.
   const playedAtRef = useRef(new Map<string, number>());
@@ -444,21 +467,6 @@ const FloatShell: React.FC = () => {
     [showUpdate]
   );
 
-  // A focus phase or break running out: a chime; the island shows the choice.
-  useEffect(() => focus.onPhaseEnd(() => playChime()), []);
-
-  // Notifications held during focus, summarised when it ends.
-  const heldRef = useRef<string[]>([]);
-  const focusActive = session.phase === "focus" && !sessionDone;
-  useEffect(() => {
-    if (focusActive || heldRef.current.length === 0) return;
-    const held = heldRef.current;
-    heldRef.current = [];
-    const counts = new Map<string, number>();
-    held.forEach((app) => counts.set(app, (counts.get(app) ?? 0) + 1));
-    const apps = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([app]) => app);
-    show({ kind: "focusSummary", id: "focusSummary", priority: ActivityPriority.focusSummary, count: held.length, apps }, 8000);
-  }, [focusActive, show]);
 
   useEffect(
     () =>
@@ -573,6 +581,7 @@ const FloatShell: React.FC = () => {
     primary !== null &&
     primary.kind !== "media" &&
     primary.priority !== ActivityPriority.antigravityTask &&
+    primary.priority !== ActivityPriority.fileOp &&
     primary.priority !== ActivityPriority.chromeDownload;
   const hasTransientRef = useRef(hasTransient);
   hasTransientRef.current = hasTransient;
@@ -705,6 +714,23 @@ const FloatShell: React.FC = () => {
     setNotificationPreviewOpen(false);
   }, [dismissKind]);
 
+  /** Reply on the banner: the panel opens with that notification's box ready. */
+  const handleReplyNotification = useCallback((id: number) => {
+    dismissKind("notification");
+    setSurfaceRequest({ tab: "notifications", nonce: ++requestNonceRef.current, replyTo: id });
+    transitionTo("expanded", "notification-reply");
+  }, [dismissKind, transitionTo]);
+
+  const handleDismissMail = useCallback((id: string) => {
+    const next = [id, ...loadHiddenMail()].slice(0, MAIL_HIDDEN_MAX);
+    setHiddenMail(next);
+    try {
+      localStorage.setItem(MAIL_HIDDEN_KEY, JSON.stringify(next));
+    } catch {
+      // Hidden until the next restart.
+    }
+  }, []);
+
   const handleClearMail = useCallback(() => {
     if (!mail?.messages.length) return;
     const newest = Math.max(...mail.messages.map((m) => m.receivedMs));
@@ -751,13 +777,8 @@ const FloatShell: React.FC = () => {
 
     if (primaryRef.current?.kind === "antigravityTask") {
       requestTab("agents");
-    } else if (primaryRef.current?.kind === "chromeDownload") {
+    } else if (primaryRef.current?.kind === "chromeDownload" || primaryRef.current?.kind === "fileOp") {
       requestTab("notifications");
-    } else if (primaryRef.current?.kind === "focusSummary") {
-      requestTab("notifications");
-      dismissKind("focusSummary");
-    } else if (primaryRef.current?.kind === "session") {
-      requestTab("timer");
     } else {
       setSurfaceInitialTab("home");
     }
@@ -980,7 +1001,7 @@ const FloatShell: React.FC = () => {
   // Notifications have the orb's own preview.
   const orbWaker =
     primary && primary.kind !== "notification" &&
-    (primary.priority >= ActivityPriority.calendarAlert || primary.kind === "chromeDownload" || primary.kind === "antigravityTask")
+    (primary.priority >= ActivityPriority.calendarAlert || primary.kind === "chromeDownload" || primary.kind === "antigravityTask" || primary.kind === "fileOp")
       ? primary.id
       : null;
   useEffect(() => {
@@ -1183,12 +1204,7 @@ const FloatShell: React.FC = () => {
             CALL_MAX_MS
           );
         } else if (payload.isNew && cfg.notificationPresence) {
-          const s = sessionRef.current;
-          const focusing = s.phase === "focus" && !focusFinished(s);
-          if (focusing && cfg.focusNotifications === "hold") {
-            heldRef.current.push(payload.appName || "An app");
-          }
-          if (cfg.notificationPreview && !focusing) {
+          if (cfg.notificationPreview) {
             const openedPreview = visualModeRef.current === "orb";
             if (openedPreview) {
               setNotificationPreviewOpen(true);
@@ -1205,8 +1221,10 @@ const FloatShell: React.FC = () => {
                 title: payload.title,
                 body: payload.body,
                 launchArgs: payload.item?.launchArgs,
+                canReply: payload.item?.canReply,
               },
-              NOTIFICATION_DWELL_MS,
+              // A moment longer when there is something to press.
+              payload.item?.canReply ? NOTIFICATION_REPLY_DWELL_MS : NOTIFICATION_DWELL_MS,
               () => {
                 if (openedPreview) setNotificationPreviewOpen(false);
               }
@@ -1533,12 +1551,15 @@ const FloatShell: React.FC = () => {
     };
   }, []);
 
+  // Re-read with the 15 s clock, so it starts and ends at midnight.
+  const christmas = settings.christmasTheme && isChristmasTime(new Date(clock));
+
   // --- Geometry & hit regions -------------------------------------------
   const isOrb = visualMode === "orb" && !showDrop;
   const orbOpen = isOrb && (notificationPreviewOpen || quickActionsOpen);
   const isPreview = visualMode === "compactPreview";
 
-  const tallSurface = surfaceTab === "agents" && antigravityTasks.some((t) => t.steps.length > 4);
+  const tallSurface = surfaceTab === "agents" && antigravityTasks.some((t) => t.steps.length > 3);
   let islandWidth: number;
   let islandHeight: number;
   let bottomRadius: number;
@@ -1559,8 +1580,12 @@ const FloatShell: React.FC = () => {
     [islandWidth, islandHeight, bottomRadius] = [Math.max(pillWidth, 275), 42, 21];
   } else if (primary?.kind === "bluetooth") {
     [islandWidth, islandHeight, bottomRadius] = [Math.max(pillWidth, 290), 42, 21];
-  } else if (primary?.kind === "chromeDownload" || primary?.kind === "download" || primary?.kind === "antigravityTask") {
-    [islandWidth, islandHeight, bottomRadius] = [Math.max(pillWidth, 320), 44, 22];
+  } else if (primary?.kind === "chromeDownload" || primary?.kind === "download" || primary?.kind === "downloadStarted" || primary?.kind === "fileOp" || primary?.kind === "antigravityTask") {
+    // An agent's row has its timer as well.
+    [islandWidth, islandHeight, bottomRadius] = [Math.max(pillWidth, primary.kind === "antigravityTask" ? 370 : 320), 44, 22];
+  } else if (primary?.kind === "greeting") {
+    // As long as it is, so a name never cuts it short.
+    [islandWidth, islandHeight, bottomRadius] = [Math.min(480, Math.max(pillWidth, primary.text.length * 7.4 + 76)), ACTIVITY_HEIGHT, 15];
   } else if (primary?.kind === "gmail") {
     [islandWidth, islandHeight, bottomRadius] = [Math.max(pillWidth, 330), 46, 23];
   } else if (primary) {
@@ -1575,7 +1600,8 @@ const FloatShell: React.FC = () => {
     islandHeight = isPreview ? ACTIVITY_HEIGHT : NOTCH_IDLE_HEIGHT;
     bottomRadius = isPreview ? 15 : 11;
   } else {
-    islandWidth = isPreview ? pillWidth : FLOATING_IDLE_WIDTH;
+    const extra = (christmas ? TREE_WIDTH : 0) + (settings.showSeconds && settings.idleClock !== "off" ? SECONDS_WIDTH : 0);
+    islandWidth = isPreview ? pillWidth : FLOATING_IDLE_WIDTH + extra;
     islandHeight = isPreview ? ACTIVITY_HEIGHT : FLOATING_IDLE_HEIGHT;
     bottomRadius = 18;
   }
@@ -1637,7 +1663,7 @@ const FloatShell: React.FC = () => {
     });
     outlineRef.current?.querySelectorAll("path").forEach((path) => path.setAttribute("d", d));
     if (clipRef.current) clipRef.current.style.clipPath = `path("${d}")`;
-    if (glassRef.current && !isAutoHiddenRef.current) {
+    if (glassRef.current && !isAutoHiddenRef.current && !peekingRef.current) {
       const width = f.width * f.scale * ROOT_SCALE;
       const height = f.height * f.scale * ROOT_SCALE;
       const y = f.y * ROOT_SCALE;
@@ -1675,9 +1701,9 @@ const FloatShell: React.FC = () => {
 
   // Glass switching on or off outside a morph (e.g. from Settings).
   useEffect(() => {
-    if (glass && !isAutoHidden) drawFrame();
+    if (glass && !isAutoHidden && !peeking) drawFrame();
     else setBackdrop(null);
-  }, [glass, isAutoHidden, drawFrame]);
+  }, [glass, isAutoHidden, peeking, drawFrame]);
 
   // The native, click-through reveal strip along the top edge.
   useEffect(() => {
@@ -1937,6 +1963,14 @@ const FloatShell: React.FC = () => {
   const [privacy, setPrivacy] = useState<PrivacyState>({ microphone: null, camera: null });
   const privacyRef = useRef(privacy);
 
+  useHello(show, {
+    clock,
+    events: calendar.events,
+    artist: activeMedia?.isPlaying ? activeMedia.artist || null : null,
+    panelOpen: isExpanded,
+    onCall: !!(privacy.camera || privacy.microphone),
+  });
+
   useEffect(() => {
     let isMounted = true;
     const unlisteners: Promise<() => void>[] = [];
@@ -1951,18 +1985,46 @@ const FloatShell: React.FC = () => {
       );
     }));
 
-    unlisteners.push(subscribeToDownloads(({ name, path }) => {
+    // The extension and the Downloads folder both announce a finished file, and
+    // only one of them may know which browser it came from.
+    const downloadApps = new Map<string, string>();
+    unlisteners.push(subscribeToDownloads(({ name, path, app }) => {
       const nearby = Date.now() - lastNearbyRef.current < NEARBY_WINDOW_MS;
       show(
-        { kind: "download", id: `download:${path}`, priority: ActivityPriority.download, name, path, nearby },
+        { kind: "download", id: `download:${path}`, priority: ActivityPriority.download, name, path, nearby, app: app ?? downloadApps.get(path) ?? null },
         DOWNLOAD_MS
       );
     }));
 
+    // Said by the extension, or else by a partial file in Downloads; whichever
+    // comes second replaces the first, unless it doesn't know the name.
+    let namedAt = 0;
+    const showStarted = ({ name, app }: { name: string; app?: string | null }) => {
+      if (!name && Date.now() - namedAt < DOWNLOAD_STARTED_MS) return;
+      if (name) namedAt = Date.now();
+      show({ kind: "downloadStarted", id: "download-started", priority: ActivityPriority.downloadStarted, name, app: app ?? null }, DOWNLOAD_STARTED_MS);
+    };
+    unlisteners.push(subscribeToDownloadStarted(showStarted));
+
+    unlisteners.push(subscribeToFileOps((ops) => {
+      const finished = fileOpsRef.current.find((was) => (was.percent ?? 0) >= FILE_OP_DONE_PERCENT && !ops.some((op) => op.id === was.id));
+      fileOpsRef.current = ops;
+      setFileOps(ops);
+      if (finished) {
+        show({ kind: "fileOp", id: `file-op-done:${finished.id}`, priority: ActivityPriority.fileOpDone, op: finished, others: 0, done: true }, STATUS_HUD_MS);
+      }
+    }));
+
     // Live Chrome downloads via companion extension bridge.
     let downloadsTimer: ReturnType<typeof setTimeout> | undefined;
+    // What the first report has was running before FLOAT was: nothing new.
+    let reported = false;
     const handleChromeDl = (items: ChromeDownloadItem[]) => {
       clearTimeout(downloadsTimer);
+      const fresh = items.find((d) => d.state === "in_progress" && !seenDownloadsRef.current.has(d.id));
+      seenDownloadsRef.current = new Set(items.map((d) => d.id));
+      if (fresh && reported && settingsRef.current.downloadAlerts) showStarted(fresh);
+      reported = true;
       const before = downloadsPausedAt.current;
       downloadsPausedAt.current = new Map(
         items.filter((d) => d.state === "paused").map((d) => [d.id, before.get(d.id) ?? Date.now()])
@@ -1972,14 +2034,17 @@ const FloatShell: React.FC = () => {
         downloadsTimer = setTimeout(() => setChromeDownloads([]), DOWNLOAD_SILENT_MS);
       }
     };
-    getChromeDownloads().then((items) => isMounted && handleChromeDl(items));
+    // Empty until the extension has reported, which must not count as its first.
+    getChromeDownloads().then((items) => isMounted && items.length > 0 && handleChromeDl(items));
     unlisteners.push(subscribeToChromeDownloads(handleChromeDl));
+    unlisteners.push(playDemosOnRequest());
     unlisteners.push(subscribeToChromeDownloadCompleted((done) => {
       if (done.state === "complete") {
+        if (done.app) downloadApps.set(done.path, done.app);
         // Same kind as the Downloads folder's own alert, so whichever comes
         // second replaces the first instead of announcing the file twice.
         show(
-          { kind: "download", id: `download:${done.path}`, priority: ActivityPriority.download, name: done.name, path: done.path, nearby: false },
+          { kind: "download", id: `download:${done.path}`, priority: ActivityPriority.download, name: done.name, path: done.path, nearby: false, app: done.app ?? null },
           DOWNLOAD_MS
         );
       } else {
@@ -2008,6 +2073,8 @@ const FloatShell: React.FC = () => {
               progress: t.status === "done" ? 1 : t.progress,
               detail: t.detail,
               steps: t.steps,
+              startedAt: t.startedAt,
+              endedAt: t.updatedAt,
             },
             5000
           );
@@ -2046,6 +2113,17 @@ const FloatShell: React.FC = () => {
       show({ kind: "brightness", id: "brightness", priority: ActivityPriority.brightness, level }, VOLUME_HUD_MS);
     }));
 
+    const unlistenAttempts = subscribeToBluetoothAttempts(({ name, state }) => {
+      if (state === "failed") {
+        dismissKind("bluetooth");
+        return;
+      }
+      const connecting = state === "connecting";
+      show(
+        { kind: "bluetooth", id: "bluetooth", priority: ActivityPriority.bluetooth, device: name, connected: !connecting, connecting },
+        connecting ? BT_CONNECTING_MS : STATUS_HUD_MS
+      );
+    });
     unlisteners.push(subscribeToBluetoothDevice(({ name, connected }) => {
       const isHeadphones = /headphone|headset|earphone|airpod|buds|wh-|wf-|freebuds|galaxy/i.test(name);
       show(
@@ -2096,7 +2174,7 @@ const FloatShell: React.FC = () => {
       const changed = (["camera", "microphone"] as const).find((d) => prev[d] !== next[d]);
       if (changed) {
         show(
-          { kind: "privacy", id: "privacy", priority: ActivityPriority.privacy, device: changed, app: next[changed] },
+          { kind: "privacy", id: "privacy", priority: ActivityPriority.privacy, device: changed, app: next[changed], appId: next[`${changed}App`] },
           STATUS_HUD_MS
         );
       }
@@ -2104,9 +2182,10 @@ const FloatShell: React.FC = () => {
 
     return () => {
       isMounted = false;
+      unlistenAttempts();
       unlisteners.forEach((p) => p.then((fn) => fn()));
     };
-  }, [show, showVolume]);
+  }, [show, showVolume, dismissKind]);
 
   // Announce Focus Assist turning on or off (not its initial state).
   const prevFocusRef = useRef<string | undefined>(undefined);
@@ -2132,13 +2211,14 @@ const FloatShell: React.FC = () => {
           body: primary.body,
           notificationId: primary.notificationId,
           launchArgs: primary.launchArgs,
+          canReply: primary.canReply,
         }
       : effectiveNotificationState;
 
   return (
     <motion.div
       ref={shellRef}
-      className={`float-shell ${accentGlow ? "accent-glow" : ""} ${docked ? "attached" : "floating"} ${glass ? "glass" : "solid"} ${isExpanded ? "expanded" : ""} ${isCapsule ? "capsule" : ""}`}
+      className={`float-shell ${accentGlow ? "accent-glow" : ""} ${docked ? "attached" : "floating"} ${glass ? "glass" : "solid"} ${isExpanded ? "expanded" : ""} ${isCapsule ? "capsule" : ""} ${peeking ? "peeking" : ""}`}
       onUpdate={syncFrame}
       style={accent ? ({ "--float-accent": accent } as React.CSSProperties) : undefined}
       animate={{
@@ -2202,6 +2282,7 @@ const FloatShell: React.FC = () => {
         </span>
       )}
       <div className="island-clip" ref={clipRef}>
+      {christmas && !stowed && !isExpanded && <Snowfall />}
       <LayoutGroup>
         {stowed && isAutoHidden ? null : isExpanded ? (
           <FloatSurface
@@ -2215,10 +2296,14 @@ const FloatShell: React.FC = () => {
             onDismissNotification={handleDismissNotificationItem}
             onClearAllNotifications={handleClearAllNotifications}
             chromeDownloads={chromeDownloads}
+            fileOps={fileOps}
             antigravityTasks={antigravityTasks}
             mail={shownMail}
             onClearMail={handleClearMail}
+            onDismissMail={handleDismissMail}
+            onPeek={setPeeking}
             focusActive={focusState?.status === "active"}
+            christmas={christmas}
             request={surfaceRequest}
             onTabChange={(tab) => {
               setSurfaceTab(tab);
@@ -2230,7 +2315,7 @@ const FloatShell: React.FC = () => {
           <FloatOrb
             key="orb"
             media={quickActionsOpen ? activeMedia : islandMedia}
-            work={primary?.kind === "chromeDownload" || primary?.kind === "antigravityTask" ? primary.kind : null}
+            work={primary?.kind === "chromeDownload" || primary?.kind === "antigravityTask" || primary?.kind === "fileOp" ? primary : null}
             onClick={handleOrbClick}
             notification={effectiveNotificationState}
             focus={focusState}
@@ -2264,15 +2349,16 @@ const FloatShell: React.FC = () => {
             notification={pillNotification}
             isNotificationActive={isNotificationActive}
             onDismissNotification={handleDismissNotification}
+            onReplyNotification={handleReplyNotification}
             showPresence={settings.notificationPresence}
             showContent={settings.notificationContent}
             idleClock={settings.idleClock}
+            christmas={christmas}
             calendarAlert={primary?.kind === "calendarAlert" ? primary : null}
             onDismissAlert={() => dismissKind("calendarAlert")}
             volume={primary?.kind === "volume" ? primary : null}
             status={isStatusActivity(primary) ? primary : null}
             timer={primary?.kind === "timer" ? primary : null}
-            session={primary?.kind === "session" ? primary : null}
             meeting={primary?.kind === "meeting" ? primary : null}
             onDismissMeeting={() => setDismissedMeeting(meetingKey)}
             update={primary?.kind === "update" ? primary : null}
@@ -2283,6 +2369,7 @@ const FloatShell: React.FC = () => {
           />
         )}
       </LayoutGroup>
+      {christmas && !isOrb && <SnowCap />}
       </div>
       <AnimatePresence>
         {bubbleActivity && (
@@ -2294,7 +2381,7 @@ const FloatShell: React.FC = () => {
             gap={BUBBLE_GAP}
             onClick={() => {
               if (bubbleActivity.kind === "antigravityTask") requestTab("agents");
-              else if (bubbleActivity.kind === "chromeDownload") requestTab("notifications");
+              else if (bubbleActivity.kind === "chromeDownload" || bubbleActivity.kind === "fileOp") requestTab("notifications");
               transitionTo("expanded", "bubble-click");
             }}
           />

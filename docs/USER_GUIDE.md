@@ -202,8 +202,8 @@ Things you do are on the left of the top bar; system things are on the right.
 2. **Tray (inbox)**: Two sections. **Files** holds what you dropped on the notch: drag a tile out into any app, double-click to open it, hover for *Show in Explorer* and *Remove*. **Clipboard** holds recent copied text and images: click a card to copy it again.
 3. **Tasks (check)**: A to-do list. Type into *New task* and press Enter; click the circle to tick a task off; hover a task to delete it; **Clear done** removes finished tasks. Tasks are stored only on this PC.
 4. **Timer (stopwatch)**: The big readout is editable: click the minutes or seconds, type any duration, and press Enter (or the play button). Presets sit beneath it, and your last custom duration is remembered. Switch to **Stopwatch** with the control at the top.
-5. **Notifications (bell)**: Notification history, newest first. A dot on the bell means there are some. Hover a row to dismiss it, or **Clear all**.
-6. **Controls (sliders)**: Wi-Fi and Bluetooth switches, volume and brightness sliders, battery and Focus status, and a CPU / memory / network strip. **Networks…** lists nearby Wi-Fi networks; click one to join (a password field appears if Windows doesn't already know it). **Devices…** lists paired Bluetooth devices; Windows only lets its own flyout connect a paired device, so **Connect…** opens that flyout. **FLOAT Settings** opens appearance, behavior and widget options.
+5. **Notifications (bell)**: Notification history, newest first. A dot on the bell means there are some. Press ✕ on a row to clear just that one, or **Clear all**.
+6. **Controls (sliders)**: Wi-Fi and Bluetooth switches, volume and brightness sliders, battery and Focus status, and a CPU / memory / network strip (click CPU or RAM for Task Manager). The device under the volume slider opens the sound outputs, spatial sound and a volume mixer with a slider for each app. While you drag the brightness slider the rest of the panel hides, so you see the screen. **Networks…** lists nearby Wi-Fi networks; click one to join (a password field appears if Windows doesn't already know it). **Devices…** lists paired Bluetooth devices; Windows only lets its own flyout connect a paired device, so **Connect…** opens that flyout. **FLOAT Settings** opens appearance, behavior and widget options.
 
 ---
 
@@ -216,6 +216,8 @@ Besides music and notifications, the notch briefly shows:
 - **Camera / Microphone in use**, naming the app; small green (camera) and orange (microphone) dots stay beside the notch while in use.
 - **Focus** turning on or off.
 - **Timer** countdowns (they take over the notch and move music to the side bubble) and a chime when one finishes.
+- **Files** being copied, moved, deleted or extracted in Explorer, 7-Zip or WinRAR, with percentage and time left.
+- **Downloads** starting and finishing, with **Open** and **Show in folder**.
 - **Added to Shelf** after you drop files on the notch.
 
 ---
@@ -238,6 +240,9 @@ All settings are stored in `localStorage` (`float_settings_v1`) and take effect 
 | **Weather** | `On` / `Off`, city, °C/°F | `Off` | Shows current weather on Home. Sends your city name to open-meteo.com. |
 | **Calendar** | ICS link | empty | Paste your calendar's private ICS link to show your next event on Home. |
 | **Open on Hover** | `On` / `Off` | `On` | Hovering the notch opens the panel. Off: click to open, hover only previews. |
+| **Show Seconds** | `On` / `Off` | `Off` | Seconds in the island's time and the clock on Home. |
+| **Christmas Snow** | `On` / `Off` | `On` | Soft snow and a few small trees, only from December 15 to January 1. |
+| **Friendly Messages** | `Off`, `Only hellos`, `A few a day`, `Every hour` | `A few a day` | How often FLOAT says something. Off also turns off its playful words for agents. |
 | **Hide in Fullscreen** | `On` / `Off` | `On` | Hides the island while a fullscreen game, video or presentation is focused. |
 | **Synced Lyrics** | `On` / `Off` | `Off` | Shows the current lyric line on Home. Sends the track title and artist to lrclib.net. |
 | **Clipboard History** | `On` / `Off` | `On` | Keeps recent copies in memory only. Turning it off clears the history. |

@@ -20,7 +20,7 @@
   height: 100%;
   overflow: visible;
   pointer-events: none;
-  transition: filter 500ms ease;
+  transition: filter 500ms ease, opacity 180ms ease;
 }
 
 .island-fill {

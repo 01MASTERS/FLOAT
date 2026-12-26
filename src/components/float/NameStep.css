@@ -1,0 +1,174 @@
+.name-step {
+  position: relative;
+  align-items: center;
+  justify-content: center;
+}
+
+.name-center {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.name-big {
+  padding: 0 0.1em 0.12em;
+  font-size: 44px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+  color: var(--text-1);
+}
+
+.name-question {
+  font-size: 17px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+/* Light that comes closer when you're being met. */
+.name-glow {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(48% 50% at 50% 50%, rgba(110, 140, 255, 0.3), rgba(190, 110, 255, 0.12) 55%, transparent);
+  opacity: 0.55;
+  transform: scale(0.8);
+  transition: opacity 0.8s ease, transform 1.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+  pointer-events: none;
+}
+
+.name-glow.meet {
+  opacity: 1;
+  transform: none;
+}
+
+.name-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.name-field input {
+  width: 380px;
+  padding: 4px 46px;
+  border: none;
+  border-bottom: 2px solid var(--fill-3);
+  outline: none;
+  background: none;
+  color: var(--text-1);
+  caret-color: #8f9bff;
+  font: inherit;
+  font-size: 36px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  text-align: center;
+  transition: border-color 0.2s ease;
+  user-select: text;
+}
+
+.name-field input:focus {
+  border-color: #8f9bff;
+}
+
+.name-field input::placeholder {
+  color: var(--text-3);
+}
+
+.name-field button {
+  position: absolute;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: none;
+  border-radius: 50%;
+  background: var(--text-1);
+  color: #000;
+  opacity: 0;
+  transform: translateX(-10px) scale(0.6);
+  cursor: pointer;
+  transition: opacity 0.2s ease, transform 0.32s cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+
+.name-field button.ready {
+  opacity: 1;
+  transform: none;
+}
+
+.name-skip {
+  margin-top: 2px;
+  border: none;
+  background: none;
+  color: var(--text-3);
+  font: inherit;
+  font-size: var(--t-caption);
+  cursor: pointer;
+}
+
+.name-skip:hover {
+  color: var(--text-1);
+}
+
+.name-meet {
+  position: relative;
+  display: inline-flex;
+  justify-content: center;
+}
+
+/* Each letter carries its own colour: a gradient over the whole word can't
+   show through letters that move by themselves. */
+.name-shine > span:nth-child(4n + 1) {
+  color: #8fb4ff;
+}
+
+.name-shine > span:nth-child(4n + 2) {
+  color: #a99bff;
+}
+
+.name-shine > span:nth-child(4n + 3) {
+  color: #d59bff;
+}
+
+.name-shine > span:nth-child(4n) {
+  color: #ffa9c6;
+}
+
+.name-spark {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #a99bff;
+  opacity: 0;
+  animation: name-spark 1s cubic-bezier(0.1, 0.7, 0.3, 1) 0.45s;
+}
+
+.name-spark:nth-child(3n) {
+  background: #ffd27a;
+}
+
+.name-spark:nth-child(3n + 1) {
+  background: #7fd4ff;
+}
+
+@keyframes name-spark {
+  0% {
+    opacity: 1;
+    transform: rotate(var(--turn)) translateX(20px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(var(--turn)) translateX(var(--far)) scale(0.2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .name-spark {
+    animation: none;
+  }
+}

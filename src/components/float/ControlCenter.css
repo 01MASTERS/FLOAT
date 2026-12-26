@@ -89,12 +89,23 @@ button.cc-badge {
   cursor: pointer;
 }
 
+.cc-link span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cc-link svg {
+  flex-shrink: 0;
+}
+
 .cc-link:hover {
   color: var(--float-text-primary);
 }
 
 /* Lines up under the card's title, past the icon. */
 .cc-link.indented {
+  max-width: calc(100% - 37px);
   margin-left: 37px;
 }
 
@@ -189,7 +200,8 @@ button.cc-badge {
 
 .cc-card-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
   gap: 6px;
 }
 
@@ -237,16 +249,24 @@ button.cc-badge {
   color: #fff;
 }
 
-.cc-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: auto;
+
+/* ---- Dragging the brightness slider ----
+   Everything but the slider steps aside, so the screen shows what changes. */
+.cc-view > .cc-column > *,
+.float-surface-top-bar {
+  transition: opacity 0.18s ease;
 }
 
-.cc-settings {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 11px;
+.float-shell.peeking .island-outline,
+.float-shell.peeking .privacy-dots,
+.float-shell.peeking .winter,
+.float-shell.peeking .snow-cap,
+.float-shell.peeking .float-surface-top-bar,
+.float-shell.peeking .cc-column > :not(.cc-brightness) {
+  opacity: 0;
+}
+
+.float-shell.peeking .cc-brightness {
+  background: rgba(20, 20, 23, 0.82);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }

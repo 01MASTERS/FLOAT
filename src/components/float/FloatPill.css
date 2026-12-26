@@ -301,3 +301,14 @@
 .cal-alert-join-btn:active {
   transform: scale(0.96);
 }
+
+/* Christmas: a tree at the island's right edge. */
+.idle-notch-tree {
+  display: flex;
+  align-self: flex-end;
+  margin: 0 -4px 1px auto;
+}
+
+.idle-notch-unread + .idle-notch-tree {
+  margin-left: 2px;
+}

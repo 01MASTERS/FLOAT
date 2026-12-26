@@ -90,7 +90,7 @@ jobs:
         run: >-
           cargo test --release --
           --skip brightness:: --skip btbattery:: --skip connectivity::
-          --skip micmute:: --skip volume:: --skip sysstats::
+          --skip micmute:: --skip volume:: --skip audioout:: --skip sysstats::
           --skip sysmon::tests::reads_consent_store
           --skip textgrab::tests::engine_is_available
           --skip textgrab::tests::reads_rendered_text

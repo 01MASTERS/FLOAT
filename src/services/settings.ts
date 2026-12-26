@@ -1,6 +1,7 @@
 import { setClipboardHistoryEnabled, setDownloadAlerts, setHideInFullscreen, setShortcut, ShortcutAction } from "../platform";
 import { emit, listen } from "@tauri-apps/api/event";
 import { saveToDisk } from "./persist";
+import type { MessageFrequency } from "./hello";
 
 export type AnimationIntensity = "subtle" | "balanced" | "expressive";
 export type IdleBehavior = "alwaysOrb" | "remember" | "alwaysPill";
@@ -11,9 +12,6 @@ export type VisualStyle = "auto" | "glass" | "black";
 // notch: fused to the screen edge like the older MacBook notch.
 export type IslandShape = "pill" | "notch";
 export type HoverDelay = "short" | "normal" | "long";
-// During a focus session: hold banners and summarise at the end, or just
-// skip banners (the unread dot still shows).
-export type FocusNotifications = "hold" | "quiet";
 // What the idle island shows on its left: nothing, the time, or the time
 // and the date taking turns.
 export type IdleClock = "off" | "time" | "timeDate";
@@ -27,6 +25,7 @@ export interface CalendarFeedConfig {
 }
 
 export interface FloatSettings {
+  userName: string;     // what FLOAT calls you, asked on first run; "" = nothing
   transparency: number; // glass tint: how dark the glass is, 0.10 to 0.90, default 0.45
   pillLength: number;   // activity width, 220 to 340, default 300
   orbSize: number;      // 44 to 56, default 48
@@ -57,8 +56,11 @@ export interface FloatSettings {
   middleClickPlayPause: boolean; // middle-click on the island plays / pauses, default true
   downloadAlerts: boolean;       // show finished downloads and Nearby Share files, default true
   musicWaves: boolean;           // glowing waves behind the player that move with the music, default true
-  focusNotifications: FocusNotifications; // "hold" | "quiet", default "hold"
   idleClock: IdleClock;          // "off" | "time" | "timeDate", default "off"
+  singleActivityList: boolean;   // notifications, mail and downloads in one list instead of tabs, default false
+  showSeconds: boolean;          // seconds in every clock FLOAT shows, default false
+  christmasTheme: boolean;       // snow and small trees from Dec 15 to Jan 1, default true
+  messageFrequency: MessageFrequency; // "off" | "hello" | "few" | "hourly": how often FLOAT says something, default "few"
   meetingAlerts: boolean;        // show the next meeting in the island 10 min before, default true
   autoUpdateCheck: boolean;      // ask GitHub once a day for a newer version and offer it in the island, default true
   // Keyboard shortcuts the user changed: an accelerator, or null for off.
@@ -67,10 +69,12 @@ export interface FloatSettings {
   calendarFeeds: CalendarFeedConfig[]; // configured multi-feed list
 }
 
+export const NAME_MAX = 24;
 export const PILL_LENGTH_MIN = 220;
 export const PILL_LENGTH_MAX = 340;
 
 export const DEFAULT_FLOAT_SETTINGS: FloatSettings = {
+  userName: "",
   transparency: 0.45,
   pillLength: 300,
   orbSize: 48,
@@ -101,8 +105,11 @@ export const DEFAULT_FLOAT_SETTINGS: FloatSettings = {
   middleClickPlayPause: true,
   downloadAlerts: true,
   musicWaves: true,
-  focusNotifications: "hold",
   idleClock: "off",
+  singleActivityList: false,
+  showSeconds: false,
+  christmasTheme: true,
+  messageFrequency: "few",
   meetingAlerts: true,
   autoUpdateCheck: true,
   shortcuts: {},
@@ -262,6 +269,7 @@ export function loadSettings(): FloatSettings {
     }
 
     return {
+      userName: text(parsed.userName, NAME_MAX).trim(),
       islandShape: pick(parsed.islandShape, ["pill", "notch"] as const, DEFAULT_FLOAT_SETTINGS.islandShape),
       hoverDelay: pick(parsed.hoverDelay, ["short", "normal", "long"] as const, DEFAULT_FLOAT_SETTINGS.hoverDelay),
       scrollVolume: bool(parsed.scrollVolume, DEFAULT_FLOAT_SETTINGS.scrollVolume),
@@ -269,8 +277,11 @@ export function loadSettings(): FloatSettings {
       middleClickPlayPause: bool(parsed.middleClickPlayPause, DEFAULT_FLOAT_SETTINGS.middleClickPlayPause),
       downloadAlerts: bool(parsed.downloadAlerts, DEFAULT_FLOAT_SETTINGS.downloadAlerts),
       musicWaves: bool(parsed.musicWaves, DEFAULT_FLOAT_SETTINGS.musicWaves),
-      focusNotifications: pick(parsed.focusNotifications, ["hold", "quiet"] as const, DEFAULT_FLOAT_SETTINGS.focusNotifications),
       idleClock: pick(parsed.idleClock, ["off", "time", "timeDate"] as const, DEFAULT_FLOAT_SETTINGS.idleClock),
+      singleActivityList: bool(parsed.singleActivityList, DEFAULT_FLOAT_SETTINGS.singleActivityList),
+      showSeconds: bool(parsed.showSeconds, DEFAULT_FLOAT_SETTINGS.showSeconds),
+      christmasTheme: bool(parsed.christmasTheme, DEFAULT_FLOAT_SETTINGS.christmasTheme),
+      messageFrequency: pick(parsed.messageFrequency, ["off", "hello", "few", "hourly"] as const, DEFAULT_FLOAT_SETTINGS.messageFrequency),
       meetingAlerts: bool(parsed.meetingAlerts, DEFAULT_FLOAT_SETTINGS.meetingAlerts),
       autoUpdateCheck: bool(parsed.autoUpdateCheck, DEFAULT_FLOAT_SETTINGS.autoUpdateCheck),
       shortcuts: parsed.shortcuts && typeof parsed.shortcuts === "object" ? parsed.shortcuts : {},

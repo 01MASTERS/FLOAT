@@ -19,13 +19,11 @@ import {
   Settings as SettingsIcon,
   StickyNote,
   Sun,
-  Target,
   Trash2,
 } from "lucide-react";
 import { useTasks, Task } from "../../activities/tasksStore";
 import { Note, noteTitle, useNotes } from "../../activities/notesStore";
 import { Snippet, useSnippets } from "../../activities/snippetsStore";
-import { focus } from "../../activities/focusStore";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   ClipboardEntry,
@@ -132,14 +130,6 @@ const KIND_LABEL: Record<SearchKind, string> = {
 
 // --- The view ----------------------------------------------------------------------
 
-/** "focus", "focus 50", "focus write report 25m" -> a session to start. */
-function focusCommand(query: string): { title: string; minutes: number } | null {
-  const m = query.trim().match(/^focus\b\s*(.*?)\s*(?:(\d{1,3})\s*(?:m|min|mins|minutes)?)?$/i);
-  if (!m) return null;
-  const minutes = m[2] ? Math.min(240, Math.max(1, parseInt(m[2], 10))) : 25;
-  return { title: m[1].trim(), minutes };
-}
-
 // Typed to find Copy Text from Anything.
 const GRAB_WORDS = /^(copy( t(e(xt?)?)?)?|copy text from.*|text|ocr|live text|grab( text)?|scan( text)?)$/i;
 
@@ -184,7 +174,6 @@ type Row =
   | { type: "task"; task: Task }
   | { type: "note"; note: Note }
   | { type: "grab" }
-  | { type: "focus"; title: string; minutes: number }
   | { type: "answer"; expression: string; value: string; kind: "math" | "convert" }
   | { type: "result"; result: SearchResult }
   | { type: "web"; query: string };
@@ -281,8 +270,6 @@ export const SearchView: React.FC<SearchViewProps> = ({ initialQuery = "", onDon
     if (!q) return recents.map((result) => ({ type: "result" as const, result }));
     const list: Row[] = [];
     if (GRAB_WORDS.test(q)) list.push({ type: "grab" });
-    const session = focusCommand(q);
-    if (session) list.push({ type: "focus", ...session });
     list.push(...matchCommands(q).map((command) => ({ type: "command" as const, command })));
     if (answer) list.push({ type: "answer", ...answer });
     const native = results.map((result) => ({ type: "result" as const, result }));
@@ -354,11 +341,6 @@ export const SearchView: React.FC<SearchViewProps> = ({ initialQuery = "", onDon
         onDone();
         // Let the island close first, so it isn't in the frozen screenshot.
         setTimeout(() => textgrabStart(), 380);
-        return;
-      }
-      if (row.type === "focus") {
-        focus.start(row.title, row.minutes);
-        onDone();
         return;
       }
       if (row.type === "answer") {
@@ -502,20 +484,6 @@ export const SearchView: React.FC<SearchViewProps> = ({ initialQuery = "", onDon
                 <span className="search-text">
                   <span className="search-name">Copy text from the screen</span>
                   <span className="search-detail">Drag over any text, even in images and videos</span>
-                </span>
-                {isSelected && <CornerDownLeft className="search-enter" size={13} />}
-              </div>
-            );
-          }
-          if (row.type === "focus") {
-            return (
-              <div key={key} {...common}>
-                <span className="search-icon-tile focus">
-                  <Target size={14} strokeWidth={2.2} />
-                </span>
-                <span className="search-text">
-                  <span className="search-name">Start a {row.minutes}-minute focus session</span>
-                  {row.title && <span className="search-detail">{row.title}</span>}
                 </span>
                 {isSelected && <CornerDownLeft className="search-enter" size={13} />}
               </div>

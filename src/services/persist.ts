@@ -11,8 +11,6 @@ const FILES: Record<string, string> = {
   float_tasks_v1: "tasks",
   float_notes_v1: "notes",
   float_snippets_v1: "snippets",
-  float_focus_v1: "focus",
-  float_focus_stats_v1: "focus-stats",
 };
 
 /** Copy the files into localStorage before any store reads it. */

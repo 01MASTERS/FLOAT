@@ -260,7 +260,7 @@ stage.innerHTML = `
     </div>
     <div id="endWord" style="margin-top:56px;font-size:150px;font-weight:800;letter-spacing:-0.06em;line-height:1">FLOAT</div>
     <div id="endTag" style="margin-top:22px;font-size:36px;font-weight:500;color:rgba(235,235,245,.75);letter-spacing:-0.02em">The island Windows was missing.</div>
-    <div id="endUrl" style="margin-top:60px;font-size:24px;font-weight:600;color:rgba(235,235,245,.55)">github.com/Sahaj1207/FLOAT · link in comments</div>
+    <div id="endUrl" style="margin-top:60px;font-size:24px;font-weight:600;color:rgba(235,235,245,.55)">github.com/01MASTERS/FLOAT · link in comments</div>
   </div>
   <div id="big"></div>
   <div id="captions"></div>

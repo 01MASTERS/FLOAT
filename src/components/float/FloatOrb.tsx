@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { MediaSession } from "../../platform/media";
 import { AppIcon } from "./AppIcon";
 import { AudioBars } from "./AudioBars";
-import { WorkIcon } from "./SplitBubble";
+import { Work, WorkIcon } from "./SplitBubble";
 import "./FloatOrb.css";
 
 export interface OrbNotificationState {
@@ -16,6 +16,7 @@ export interface OrbNotificationState {
   body?: string;
   notificationId?: number;
   launchArgs?: string;
+  canReply?: boolean;
 }
 
 export interface OrbFocusState {
@@ -26,7 +27,7 @@ interface FloatOrbProps {
   onClick?: () => void;
   media?: MediaSession | null;
   /** A download or task in progress; shown instead of the music. */
-  work?: "chromeDownload" | "antigravityTask" | null;
+  work?: Work | null;
   notification?: OrbNotificationState | null;
   focus?: OrbFocusState | null;
   isPreviewOpen?: boolean;
@@ -63,8 +64,7 @@ export const FloatOrb: React.FC<FloatOrbProps> = ({
   const isFocusActive = focus?.status === "active";
 
   return (
-    <motion.div
-      layoutId="island-glass"
+    <div
       className={`float-orb-container island-glass ${isPreviewOpen ? "preview-open" : ""} ${isQuickActionsOpen ? "quick-actions-open" : ""}`}
       onClick={onClick}
     >
@@ -206,14 +206,14 @@ export const FloatOrb: React.FC<FloatOrbProps> = ({
             <AnimatePresence mode="wait" initial={false}>
               {work ? (
                 <motion.div
-                  key={work}
+                  key={work.kind}
                   initial={{ opacity: 0, scale: 0.8 }}
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.8 }}
                   transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
                   style={{ display: "flex" }}
                 >
-                  <WorkIcon kind={work} />
+                  <WorkIcon work={work} />
                 </motion.div>
               ) : isPlaying ? (
                 <motion.div
@@ -282,7 +282,7 @@ export const FloatOrb: React.FC<FloatOrbProps> = ({
           </AnimatePresence>
         </div>
       )}
-    </motion.div>
+    </div>
   );
 };
 

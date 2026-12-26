@@ -1,5 +1,47 @@
 .agents-view {
+  position: relative;
   gap: var(--s-2);
+}
+
+/* The agent's own light, around its pet. */
+.agents-view::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(55% 34% at 50% 34%, color-mix(in srgb, var(--agent) 20%, transparent), transparent);
+  pointer-events: none;
+}
+
+.agents-idle-pets {
+  display: flex;
+  gap: var(--s-5);
+  margin-bottom: var(--s-1);
+}
+
+.agents-track {
+  position: relative;
+  flex-shrink: 0;
+  height: 23px;
+  border-bottom: 3px solid var(--fill-2);
+  border-radius: 0 0 2px 2px;
+}
+
+.agents-track-fill {
+  position: absolute;
+  inset: auto 0 -3px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--agent);
+  transform-origin: 0 50%;
+  transition: transform 0.9s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.agents-walker {
+  position: absolute;
+  bottom: 0;
+  display: flex;
+  transition: left 0.9s cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .agents-runs {
@@ -42,20 +84,8 @@
   white-space: nowrap;
 }
 
-.agents-run-dot {
-  width: 6px;
-  height: 6px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  background: var(--tint);
-}
-
-.agents-run.done .agents-run-dot {
-  background: var(--green);
-}
-
-.agents-run.failed .agents-run-dot {
-  background: var(--red);
+.agents-run:not(.running) .agent-icon {
+  opacity: 0.5;
 }
 
 .agents-head {
@@ -66,23 +96,13 @@
 }
 
 .agents-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   flex-shrink: 0;
-  padding: 1px 7px;
-  border-radius: 6px;
-  background: var(--fill-2);
-  color: var(--text-1);
-  font-size: var(--t-caption);
+  color: var(--agent-text);
+  font-size: var(--t-footnote);
   font-weight: 600;
-}
-
-.agents-badge.claude {
-  background: rgba(217, 119, 87, 0.2);
-  color: #e8956f;
-}
-
-.agents-badge.antigravity {
-  background: rgba(94, 155, 255, 0.18);
-  color: #7fb0ff;
 }
 
 .agents-title {
@@ -90,6 +110,17 @@
   font-size: var(--t-body);
   font-weight: 600;
   color: var(--text-1);
+}
+
+.agents-elapsed {
+  flex-shrink: 0;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--agent) 18%, transparent);
+  color: var(--agent-text);
+  font-size: var(--t-caption);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .agents-count {
@@ -133,6 +164,20 @@
   list-style: none;
 }
 
+.agents-usage {
+  display: flex;
+  flex-shrink: 0;
+  justify-content: space-between;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+}
+
+.agents-usage strong {
+  font-weight: 600;
+  color: var(--text-2);
+}
+
 .agents-step {
   display: flex;
   align-items: flex-start;
@@ -154,12 +199,16 @@
   font-weight: 500;
 }
 
+.agents-step.in_progress svg {
+  color: var(--agent);
+}
+
 .agents-step.completed {
   color: var(--text-3);
 }
 
 .agents-step.completed svg {
-  color: var(--green);
+  color: color-mix(in srgb, var(--agent) 75%, transparent);
 }
 
 .agents-step-text {
@@ -176,18 +225,25 @@
   color: var(--text-2);
 }
 
-.agents-spin {
-  animation: agents-spin 1s linear infinite;
+.agents-dots circle {
+  fill: var(--agent);
+  opacity: 0.25;
+  animation: agents-dot 1s linear infinite;
 }
 
-@keyframes agents-spin {
-  to {
-    transform: rotate(360deg);
+@keyframes agents-dot {
+  0% {
+    opacity: 1;
+  }
+  60%,
+  100% {
+    opacity: 0.25;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .agents-spin {
+  .agents-dots circle {
     animation: none;
+    opacity: 0.7;
   }
 }
