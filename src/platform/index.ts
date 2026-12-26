@@ -1150,6 +1150,15 @@ export async function subscribeToAudioLevels(
   }
 }
 
+/** Let the web engine give back memory while only the pill shows (see memory.rs). */
+export async function setLowMemory(low: boolean): Promise<void> {
+  try {
+    await invoke("set_low_memory", { low });
+  } catch {
+    // Not in a Tauri context
+  }
+}
+
 export async function setHideInFullscreen(enabled: boolean): Promise<void> {
   try {
     await invoke("set_hide_in_fullscreen", { enabled });

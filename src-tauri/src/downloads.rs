@@ -164,13 +164,7 @@ pub fn open_download(path: String, reveal: bool) -> Result<(), String> {
     if !(reported || path.parent() == Some(dir.as_path())) || !path.is_file() {
         return Err("not a download".into());
     }
-    let mut cmd = std::process::Command::new("explorer");
-    if reveal {
-        cmd.arg(format!("/select,{}", path.display()));
-    } else {
-        cmd.arg(&path);
-    }
-    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+    crate::explorer::show(&path, reveal)
 }
 
 #[cfg(test)]

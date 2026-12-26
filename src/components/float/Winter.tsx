@@ -76,17 +76,20 @@ export const LittleTree: React.FC<{ height: number }> = ({ height }) => (
 export const WinterScene: React.FC<{ full: boolean }> = ({ full }) => (
   <div className={`winter ${full ? "full" : ""}`} aria-hidden="true">
     <Snowfall />
-    <svg className="winter-ground" viewBox="0 0 580 90" preserveAspectRatio="xMidYMax slice">
+    <svg className="winter-ground" viewBox="0 0 580 130" preserveAspectRatio="xMidYMax slice">
       <defs>
         <linearGradient id="w-snow" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#dce9f7" stopOpacity="0.85" />
-          <stop offset="1" stopColor="#8fa9c9" stopOpacity="0.25" />
+          <stop offset="0" stopColor="#dce9f7" stopOpacity="0.5" />
+          <stop offset="0.25" stopColor="#8fa9c9" stopOpacity="0.14" />
+          <stop offset="1" stopColor="#8fa9c9" stopOpacity="0.04" />
         </linearGradient>
       </defs>
-      <Tree x={432} y={79} scale={0.78} />
-      <Tree x={526} y={78} scale={0.92} />
-      <Tree x={480} y={81} scale={1.3} />
-      <path d="M0 88C120 84 240 87 340 83S440 76 500 77 560 79 580 78V90H0z" fill="url(#w-snow)" />
+      {/* The snow line runs above Home's bottom row, so nothing stands on its text. */}
+      <Tree x={432} y={84} scale={0.78} />
+      <Tree x={526} y={83} scale={0.92} />
+      <Tree x={480} y={86} scale={1.3} />
+      <path d="M0 93C120 89 240 92 340 88S440 81 500 82 560 84 580 83V130H0z" fill="url(#w-snow)" />
+      <path d="M0 93C120 89 240 92 340 88S440 81 500 82 560 84 580 83" fill="none" stroke="#eaf3fb" strokeOpacity="0.75" strokeWidth="1.6" />
     </svg>
   </div>
 );

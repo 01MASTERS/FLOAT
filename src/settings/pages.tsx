@@ -592,7 +592,7 @@ const CalendarPage: React.FC = () => {
           <Switch label="Meeting countdown" on={s.meetingAlerts} onChange={(meetingAlerts) => update({ meetingAlerts })} />
         </Row>
       </Group>
-      <Group title="Weather" foot="Sends only your city name to open-meteo.com.">
+      <Group title="Weather" foot="Sends your city name to open-meteo.com. Without a city, ip-api.com or freeipapi.com finds it from your IP address.">
         <Row id="weather" label="Show weather on Home">
           <Switch label="Show weather" on={s.weatherEnabled} onChange={(weatherEnabled) => update({ weatherEnabled })} />
         </Row>
@@ -620,7 +620,7 @@ const PrivacyPage: React.FC = () => {
   return (
     <>
       <Group foot="Everything else (search, clipboard, tasks, notes, Copy Text) works only on your PC. FLOAT has no account and no analytics.">
-        <Row id="p-weather" label="Weather" desc="Your city name, to open-meteo.com">
+        <Row id="p-weather" label="Weather" desc="Your city name, to open-meteo.com. Without a city, a location service finds it from your IP address">
           <Switch label="Weather" on={s.weatherEnabled} onChange={(weatherEnabled) => update({ weatherEnabled })} />
         </Row>
         <Row id="p-lyrics" label="Synced lyrics" desc="The song title and artist, to lrclib.net">

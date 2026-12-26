@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 3.3.1
+
+- **Less memory.** A few seconds after the panel closes, FLOAT hands back the memory its web engine isn't using: roughly half as much in use at rest in our tests, with every feature still running.
+- **Show in folder opens the right folder.** For files with a space in their name it opened Documents instead, from downloads, search and the Tray.
+- **"Done" means every step is ticked.** When an agent stops with steps still open, the island says "Your turn · 2 of 5" instead.
+- **The agent timer starts at your message** when it begins with a picture, and no longer restarts when Claude sums up a long chat.
+- **Christmas trees keep clear of your next event** on Home.
+
+## 3.3.0
 
 - **Agents look like themselves.** Claude Code and Antigravity each have their own colour, icon (Antigravity's is the app's own) and a pixel pet that walks (or floats) along the progress bar as steps get done, in the island, the Agents tab and Settings.
 - **How long it has been at it.** A timer runs from your request, on the island, in the Agents tab and in Live Status; when it's done you see how long it took.
@@ -25,9 +33,6 @@
 - **Task Manager.** Click CPU or RAM in Controls.
 - **Focus sessions are gone.** The Timer tab is just the timer and stopwatch. Your focus history file is left where it is.
 - **Links.** Updates, source and feedback now point to github.com/01MASTERS/FLOAT.
-
-## 3.3.0
-
 - **Agents tab.** Every Claude Code and Antigravity run with its own checklist, live: what's done, what it's on now and what's left. The pill shows the step count, and a click on it opens the tab.
 - **Live Status.** Settings › Live Status shows what each live feature is doing right now: agents, your own builds, the browser extension, downloads, Gmail and notifications.
 - **The browser extension needs no setup.** Load it and it links by itself; there is no token to paste. FLOAT accepts only this extension, recognised by the id the browser stamps on its requests. If you had it before, load it again from `Documents\FLOAT\chrome-extension`.

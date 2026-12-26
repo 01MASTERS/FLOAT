@@ -237,7 +237,7 @@ All settings are stored in `localStorage` (`float_settings_v1`) and take effect 
 | **Notification Presence** | `On` / `Off` | `On` | Toggles the glowing notification dot on the Orb. |
 | **Notification Preview** | `On` / `Off` | `On` | Toggles automatic 3.5s toast banner expansion. |
 | **Notification Content** | `On` / `Off` | `On` | When `Off`, hides notification title/body for privacy. |
-| **Weather** | `On` / `Off`, city, °C/°F | `Off` | Shows current weather on Home. Sends your city name to open-meteo.com. |
+| **Weather** | `On` / `Off`, city, °C/°F | `Off` | Shows current weather on Home. Sends your city name to open-meteo.com; without a city, a location service finds it from your IP address. |
 | **Calendar** | ICS link | empty | Paste your calendar's private ICS link to show your next event on Home. |
 | **Open on Hover** | `On` / `Off` | `On` | Hovering the notch opens the panel. Off: click to open, hover only previews. |
 | **Show Seconds** | `On` / `Off` | `Off` | Seconds in the island's time and the clock on Home. |

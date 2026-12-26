@@ -349,8 +349,7 @@ pub fn search_open(target: String, reveal: bool) -> Result<(), String> {
     match kind {
         Kind::App => cmd.arg(format!("shell:AppsFolder\\{target}")),
         Kind::Setting => cmd.arg(&target),
-        Kind::Folder | Kind::File if reveal => cmd.arg(format!("/select,{target}")),
-        Kind::Folder | Kind::File => cmd.arg(&target),
+        Kind::Folder | Kind::File => return crate::explorer::show(Path::new(&target), reveal),
     };
     cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }

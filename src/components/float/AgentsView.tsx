@@ -81,8 +81,10 @@ export const AgentsView: React.FC<{ tasks: AntigravityTaskItem[]; onOpenStatus: 
   const running = run.status === "running";
   const completed = run.steps.filter((s) => s.status === "completed").length;
   const agent = agentOf(run.id);
+  // The agent stopped with steps still open: it may need you, or forgot to tick them.
+  const leftOpen = run.status === "done" && completed < run.steps.length;
   // A run without a list or a percentage has nowhere to walk to yet.
-  const along = run.status === "done" ? 1 : run.progress ?? 0;
+  const along = run.status === "done" && !leftOpen ? 1 : run.progress ?? 0;
   const pct = run.progress != null ? `${Math.round(run.progress * 100)}%` : "Running";
 
   return (
@@ -118,8 +120,8 @@ export const AgentsView: React.FC<{ tasks: AntigravityTaskItem[]; onOpenStatus: 
         </span>
         <span className="agents-title" title={run.title}>{run.title}</span>
         <Elapsed since={run.startedAt} until={running ? null : run.updatedAt} className="agents-elapsed" />
-        <span className={`agents-count ${run.status}`}>
-          {run.status === "done" ? "Done" : run.status === "failed" ? "Failed" : run.steps.length > 0 ? `${completed} of ${run.steps.length}` : pct}
+        <span className={`agents-count ${leftOpen ? "" : run.status}`}>
+          {leftOpen ? `Your turn · ${completed} of ${run.steps.length}` : run.status === "done" ? "Done" : run.status === "failed" ? "Failed" : run.steps.length > 0 ? `${completed} of ${run.steps.length}` : pct}
         </span>
         {!running && (
           <button type="button" className="agents-dismiss" onClick={() => dismissAntigravityTask(run.id)} aria-label={`Remove ${run.title}`} data-no-drag="true">

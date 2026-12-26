@@ -226,7 +226,8 @@ fn claude_plan(plan: &mut Plan, row: &Value) {
     }
     let content = &row["message"]["content"];
     if row["type"] == "user" {
-        if content.is_string() || content[0]["type"] == "text" {
+        // A message can start with a picture. The summary of a long chat isn't one of yours.
+        if content[0]["type"] != "tool_result" && row["isCompactSummary"] != true {
             plan.new_request();
             // Skills and hooks add text of their own to your message.
             if row["isMeta"] != true && !is_local(content) {
@@ -742,6 +743,13 @@ mod tests {
         assert_eq!(plan_after(&CLAUDE, &rows).asked_at, Some(1_798_264_861_567), "a local command isn't a request");
         rows.push(user("and test it", false, "2026-12-26T07:01:01.567Z"));
         assert_eq!(plan_after(&CLAUDE, &rows).asked_at, Some(1_798_268_461_567));
+        let mut summary = user("This session is being continued", false, "2026-12-26T07:30:00Z");
+        summary["isCompactSummary"] = json!(true);
+        rows.push(summary);
+        rows.push(json!({"type": "user", "timestamp": "2026-12-26T07:40:00Z", "message": {"content": [{"type": "tool_result"}]}}));
+        assert_eq!(plan_after(&CLAUDE, &rows).asked_at, Some(1_798_268_461_567), "neither a summary nor a tool's answer is a request");
+        rows.push(json!({"type": "user", "timestamp": "2026-12-26T08:01:01.567Z", "message": {"content": [{"type": "image"}, {"type": "text", "text": "why?"}]}}));
+        assert_eq!(plan_after(&CLAUDE, &rows).asked_at, Some(1_798_272_061_567), "a message can start with a picture");
         let agy = json!({"type": "USER_INPUT", "created_at": "2026-12-26T06:01:01Z"});
         assert_eq!(plan_after(&ANTIGRAVITY, &[agy]).asked_at, Some(1_798_264_861_000));
     }

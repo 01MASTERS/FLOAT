@@ -22,11 +22,13 @@ mod connectivity;
 mod datastore;
 mod diag;
 mod downloads;
+mod explorer;
 mod fileops;
 mod focus;
 mod hotkeys;
 mod lyrics;
 mod media;
+mod memory;
 mod micmute;
 mod notifications;
 mod origin;
@@ -72,6 +74,7 @@ pub fn run() {
         .plugin(tauri_plugin_drag::init())
         .invoke_handler(tauri::generate_handler![
             window::set_hit_regions,
+            memory::set_low_memory,
             window::set_hide_in_fullscreen,
             window::set_auto_hide_trigger,
             window::reset_window_position,

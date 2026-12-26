@@ -308,8 +308,10 @@ const GmailHud: React.FC<{ activity: GmailActivity }> = ({ activity }) => (
 const AntigravityTaskHud: React.FC<{ activity: AntigravityTaskActivity }> = ({ activity }) => {
   const pct = activity.progress != null ? Math.round(Math.min(1, Math.max(0, activity.progress)) * 100) : null;
   const doing = activity.steps.find((s) => s.status === "in_progress");
-  const count = `${activity.steps.filter((s) => s.status === "completed").length}/${activity.steps.length}`;
+  const completed = activity.steps.filter((s) => s.status === "completed").length;
+  const count = `${completed}/${activity.steps.length}`;
   const done = activity.status === "done";
+  const leftOpen = done && completed < activity.steps.length;
   const failed = activity.status === "failed";
   const agent = agentOf(activity.taskId);
   const elapsedMs = activity.startedAt === null ? 0 : (activity.endedAt ?? Date.now()) - activity.startedAt;
@@ -325,7 +327,7 @@ const AntigravityTaskHud: React.FC<{ activity: AntigravityTaskActivity }> = ({ a
             {activity.title}
           </span>
           <span className="status-hud-sublabel">
-            {done ? say.done({ elapsedMs, steps: activity.steps.length }, seed) : failed ? say.failed(seed) : activity.steps.length > 0 ? `${count}${doing ? ` · ${doing.title}` : ""}` : pct != null ? `${pct}%` : activity.detail || say.working(agent, elapsedMs, seed)}
+            {leftOpen ? `Your turn · ${count}` : done ? say.done({ elapsedMs, steps: activity.steps.length }, seed) : failed ? say.failed(seed) : activity.steps.length > 0 ? `${count}${doing ? ` · ${doing.title}` : ""}` : pct != null ? `${pct}%` : activity.detail || say.working(agent, elapsedMs, seed)}
           </span>
         </div>
         {!done && !failed && pct != null && (

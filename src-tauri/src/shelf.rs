@@ -123,13 +123,7 @@ pub fn clear_shelf(app: AppHandle) -> Vec<ShelfItem> {
 #[tauri::command]
 pub fn open_shelf_item(app: AppHandle, path: String, reveal: bool) -> Result<(), String> {
     let path = on_shelf(&app, &path).ok_or("not on the shelf")?;
-    let mut cmd = std::process::Command::new("explorer");
-    if reveal {
-        cmd.arg(format!("/select,{}", path.display()));
-    } else {
-        cmd.arg(&path);
-    }
-    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+    crate::explorer::show(&path, reveal)
 }
 
 fn render_thumbnail(path: &Path) -> Option<Vec<u8>> {

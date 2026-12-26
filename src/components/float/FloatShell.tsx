@@ -22,6 +22,7 @@ import {
   FocusPresencePayload,
   setHitRegions,
   setAutoHideTrigger,
+  setLowMemory,
   subscribeToIslandHover,
   subscribeToIslandPeek,
   subscribeToWindowFocus,
@@ -328,6 +329,16 @@ const FloatShell: React.FC = () => {
 
   // A running or paused timer / stopwatch is an ongoing activity.
   const timerState = useTimerState();
+
+  // Once the panel has been closed a moment: a quick second look stays instant.
+  useEffect(() => {
+    if (isExpanded) {
+      setLowMemory(false);
+      return;
+    }
+    const id = setTimeout(() => setLowMemory(true), 5000);
+    return () => clearTimeout(id);
+  }, [isExpanded]);
 
   // --- Next meeting: in the island from 10 min before until 5 min after it starts.
   const nextEvent = useNextEvent();
