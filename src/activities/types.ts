@@ -59,6 +59,7 @@ export interface NotificationActivity {
   title?: string;
   body?: string;
   canReply?: boolean;
+  code?: string;
 }
 
 export interface MediaActivity {
@@ -178,6 +179,7 @@ export interface GmailActivity {
   from: string;
   subject: string;
   url: string;
+  code: string | null;
 }
 
 export interface AntigravityTaskActivity {

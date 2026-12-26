@@ -5,6 +5,7 @@ import { MediaSession } from "../../platform/media";
 import { MediaWidgetPill } from "./MediaWidgetPill";
 import { OrbNotificationState } from "./FloatOrb";
 import { AppIcon } from "./AppIcon";
+import { CopyCode } from "./CopyCode";
 import { openNotificationApp, removeNotification } from "../../platform";
 import { VolumeHud } from "./VolumeHud";
 import { IdleNotch } from "./IdleNotch";
@@ -209,7 +210,9 @@ export const FloatPill: React.FC<FloatPillProps> = ({
                 </>
               )}
             </div>
-            {showContent && notification.canReply && typeof notification.notificationId === "number" && (
+            {notification.code ? (
+              <CopyCode key={notification.notificationId} code={notification.code} hidden={!showContent} className="status-hud-btn" />
+            ) : showContent && notification.canReply && typeof notification.notificationId === "number" ? (
               <button
                 type="button"
                 className="status-hud-btn"
@@ -221,7 +224,7 @@ export const FloatPill: React.FC<FloatPillProps> = ({
               >
                 Reply
               </button>
-            )}
+            ) : null}
             {onDismissNotification && (
               <button
                 type="button"

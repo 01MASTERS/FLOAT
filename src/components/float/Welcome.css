@@ -48,13 +48,13 @@
   color: var(--text-2);
 }
 
-.welcome-done {
+.chip.welcome-done {
   flex-shrink: 0;
   background: var(--text-1);
   color: #000;
   font-weight: 600;
 }
 
-.welcome-done:hover {
+.chip.welcome-done:hover {
   background: #fff;
 }

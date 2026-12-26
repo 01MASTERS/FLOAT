@@ -243,6 +243,17 @@ export async function openSettingsWindow(section?: string): Promise<void> {
 /*  Paste into the previous app                                        */
 /* ------------------------------------------------------------------ */
 
+/** Copy a one-time code, which no clipboard history keeps. False: it couldn't. */
+export async function copyCode(code: string): Promise<boolean> {
+  try {
+    await invoke("copy_code", { code });
+    return true;
+  } catch (e) {
+    console.error("copyCode failed:", e);
+    return false;
+  }
+}
+
 /** Paste a clipboard-history item where the cursor was. False: nowhere to paste. */
 export async function pasteHistoryEntry(id: number): Promise<boolean> {
   try {
@@ -1217,6 +1228,8 @@ export interface NotificationItem {
   launchArgs?: string;
   /** It came with a reply box, as WhatsApp's do. */
   canReply?: boolean;
+  /** The one-time code in it. */
+  code?: string;
 }
 
 export interface NotificationPresencePayload {
@@ -1502,6 +1515,8 @@ export interface MailMessage {
   snippet: string;
   receivedMs: number;
   url: string;
+  /** The one-time code in it. */
+  code: string | null;
 }
 
 export interface MailStatus {

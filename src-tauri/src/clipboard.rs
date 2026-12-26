@@ -289,10 +289,16 @@ pub fn init(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
 /// Put plain text on the clipboard (it also lands in the history).
 pub fn copy_text(text: &str) -> Result<(), String> {
-    write_clipboard(&Content::Text(text.to_string()))
+    write_clipboard(&Content::Text(text.to_string()), false)
 }
 
-fn write_clipboard(content: &Content) -> Result<(), String> {
+/// Copy a one-time code. No clipboard history keeps it, FLOAT's or Windows'.
+#[tauri::command]
+pub fn copy_code(code: String) -> Result<(), String> {
+    write_clipboard(&Content::Text(code), true)
+}
+
+fn write_clipboard(content: &Content, private: bool) -> Result<(), String> {
     let (format, bytes): (u32, Vec<u8>) = match content {
         Content::Text(t) => {
             let wide: Vec<u16> = t.encode_utf16().chain(std::iter::once(0)).collect();
@@ -302,16 +308,19 @@ fn write_clipboard(content: &Content) -> Result<(), String> {
     };
     let _guard = OpenGuard::open().ok_or("clipboard is busy")?;
     unsafe {
+        let marker = private.then(|| (RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing")), vec![0; 4]));
         EmptyClipboard();
-        let mem = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).map_err(|e| e.to_string())?;
-        let ptr = GlobalLock(mem) as *mut u8;
-        if ptr.is_null() {
-            return Err("could not lock clipboard memory".into());
+        for (format, bytes) in marker.into_iter().chain([(format, bytes)]) {
+            let mem = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).map_err(|e| e.to_string())?;
+            let ptr = GlobalLock(mem) as *mut u8;
+            if ptr.is_null() {
+                return Err("could not lock clipboard memory".into());
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+            GlobalUnlock(mem);
+            // On success the system owns the memory.
+            SetClipboardData(format, HANDLE(mem.0)).map_err(|e| e.to_string())?;
         }
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
-        GlobalUnlock(mem);
-        // On success the system owns the memory.
-        SetClipboardData(format, HANDLE(mem.0)).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -336,7 +345,7 @@ pub fn copy_entry(state: &ClipboardState, id: u64) -> Result<(), String> {
         .find(|e| e.id == id)
         .map(|e| e.content.clone())
         .ok_or("entry not found")?;
-    write_clipboard(&content)
+    write_clipboard(&content, false)
 }
 
 #[tauri::command]

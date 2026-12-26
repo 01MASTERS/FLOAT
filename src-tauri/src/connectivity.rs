@@ -693,10 +693,12 @@ mod tests {
         for d in &devices {
             println!("{} [{}] connected={} battery={:?} connectable={}", d.name, d.device_type, d.connected, d.battery, d.connectable);
         }
-        let mut addresses: Vec<_> = devices.iter().map(|d| &d.address).collect();
+        // With Bluetooth off, Windows doesn't tell them.
+        let mut addresses: Vec<_> = devices.iter().map(|d| &d.address).filter(|a| !a.is_empty()).collect();
+        let known = addresses.len();
         addresses.sort();
         addresses.dedup();
-        assert_eq!(addresses.len(), devices.len());
+        assert_eq!(addresses.len(), known);
     }
 
     /// Asks the radio to connect every disconnected device, so only on request.

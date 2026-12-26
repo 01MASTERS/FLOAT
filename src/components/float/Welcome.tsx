@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from "react";
 import {
+  Bell,
   Bluetooth,
   ClipboardList,
   Clock,
   HardDrive,
+  KeyRound,
   LifeBuoy,
   ListChecks,
   Mail,
@@ -17,10 +19,11 @@ import {
   Sparkles,
   Zap,
 } from "lucide-react";
-import { getHotkey, getPasteHotkey, getSearchHotkey, getTextHotkey, openSettingsWindow } from "../../platform";
+import { getHotkey, getPasteHotkey, getSearchHotkey, getTextHotkey } from "../../platform";
 import { version } from "../../../package.json";
 import { loadSettings, saveSettings } from "../../services/settings";
 import { NameStep } from "./NameStep";
+import { saveSetupStep, SETUP_STEPS, setupStep, SetupSteps } from "./SetupSteps";
 import "./Welcome.css";
 
 // v3: shown again once for search and the new island look.
@@ -32,6 +35,12 @@ type Tip = { Icon: React.ElementType; title: string; text: string };
 
 /** What's new, per feature release. Patch releases have no entry, so they don't show it. */
 const WHATS_NEW: Record<string, Tip[]> = {
+  "3.4": [
+    { Icon: KeyRound, title: "Copy a code in one tap", text: "Sign-in codes in WhatsApp, mail and other messages get a Copy button." },
+    { Icon: Puzzle, title: "Setup in the island", text: "Three short steps that see for themselves when they're done." },
+    { Icon: ListChecks, title: "Every agent tab on its own", text: "Side questions no longer show up as copies of the run they came from." },
+    { Icon: Bell, title: "No message missed", text: "Popups wait their turn behind other banners. The list is newest first." },
+  ],
   "3.3": [
     { Icon: ListChecks, title: "Agents, step by step", text: "A tab with the live checklist of every Claude Code and Antigravity run." },
     { Icon: Puzzle, title: "Nothing to pair", text: "Load the browser extension once: media, downloads and Gmail follow." },
@@ -66,9 +75,10 @@ function read(key: string): string | null {
   }
 }
 
-/** Which introduction to open on, if any: the welcome on a new PC, or what's new after an update. */
+/** Which introduction to open on, if any: the welcome on a new PC (or the setup
+ *  you were in the middle of), or what's new after an update. */
 export function introToShow(): "welcome" | "whats-new" | null {
-  if (read(WELCOME_KEY) !== "seen") return "welcome";
+  if (read(WELCOME_KEY) !== "seen" || setupStep() !== null) return "welcome";
   if (WHATS_NEW[release] && read(WHATS_NEW_KEY) !== release) return "whats-new";
   return null;
 }
@@ -78,6 +88,7 @@ export function shouldShowWelcome(): boolean {
 }
 
 function markSeen() {
+  saveSetupStep(null);
   try {
     localStorage.setItem(WELCOME_KEY, "seen");
     // A new install has nothing to catch up on.
@@ -102,7 +113,12 @@ export const Welcome: React.FC<{ onDone: () => void; forceMode?: "welcome" | "wh
   }, []);
 
   const whatsNew = mode === "whats-new";
-  const [asking, setAsking] = useState(() => !whatsNew && !loadSettings().userName);
+  const [asking, setAsking] = useState(() => !whatsNew && setupStep() === null && !loadSettings().userName);
+  const [step, setStep] = useState(() => (whatsNew ? SETUP_STEPS : setupStep() ?? 0));
+  const goTo = (next: number) => {
+    saveSetupStep(next);
+    setStep(next);
+  };
   const name = loadSettings().userName;
   const tips: Tip[] = whatsNew
     ? (WHATS_NEW[release] ?? Object.values(WHATS_NEW)[0])
@@ -130,7 +146,21 @@ export const Welcome: React.FC<{ onDone: () => void; forceMode?: "welcome" | "wh
       <NameStep
         onDone={(userName) => {
           if (userName) saveSettings({ ...loadSettings(), userName });
+          goTo(0);
           setAsking(false);
+        }}
+      />
+    );
+  }
+
+  if (step < SETUP_STEPS) {
+    return (
+      <SetupSteps
+        step={step}
+        onStep={(next) => {
+          if (!whatsNew || next < SETUP_STEPS) return goTo(next);
+          markSeen();
+          onDone();
         }}
       />
     );
@@ -142,19 +172,20 @@ export const Welcome: React.FC<{ onDone: () => void; forceMode?: "welcome" | "wh
         {whatsNew && <Sparkles className="welcome-badge" size={15} strokeWidth={2} />}
         <span className="view-title">{whatsNew ? `What's new in FLOAT ${release}` : name ? `Welcome, ${name}` : "Welcome to FLOAT"}</span>
         <span className="view-hint">{whatsNew ? "Thanks for updating" : hotkey ? `${hotkey} opens it from anywhere` : ""}</span>
-        <button
-          type="button"
-          className="chip"
-          onClick={(e) => {
-            e.stopPropagation();
-            markSeen();
-            openSettingsWindow("setup");
-            onDone();
-          }}
-          data-no-drag="true"
-        >
-          Setup Guide
-        </button>
+        {whatsNew && (
+          <button
+            type="button"
+            className="chip"
+            onClick={(e) => {
+              e.stopPropagation();
+              markSeen();
+              goTo(0);
+            }}
+            data-no-drag="true"
+          >
+            Setup Guide
+          </button>
+        )}
         <button
           type="button"
           className="chip welcome-done"

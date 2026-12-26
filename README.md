@@ -28,7 +28,7 @@ Also: calls, volume and brightness, battery, Bluetooth devices, camera and micro
 
 1. Download `FLOAT_<version>_x64-setup.exe` from the [latest release](https://github.com/01MASTERS/FLOAT/releases/latest) and run it.
 2. If Windows says it *protected your PC*, choose **More info → Run anyway**. FLOAT isn't signed with a paid certificate, so Windows doesn't recognise it. GitHub lists each file's SHA-256 checksum if you want to check your download.
-3. FLOAT asks your name and shows you around. **Settings › Setup Guide** connects the rest.
+3. FLOAT asks your name and walks you through the browser extension and notification access. You can skip both: **Settings › Setup Guide** has them too.
 
 Needs Windows 10 (1809) or Windows 11. The glass look needs Windows 11. More in the [install guide](docs/INSTALL.md).
 
@@ -50,7 +50,7 @@ Windows notifications, unread Gmail, downloads and file jobs, each with the icon
 
 <img src="assets/screenshots/panel-reply.png" width="720" alt="Replying to a WhatsApp message from the island">
 
-Reply to WhatsApp, and to any app whose Windows notification has a reply box, without opening it.
+Reply to WhatsApp, and to any app whose Windows notification has a reply box, without opening it. When a message holds a sign-in or payment code, a **Copy** button takes just the code, and no clipboard history keeps it.
 
 ### Control your PC
 
@@ -104,7 +104,7 @@ If another app already uses one, FLOAT picks a free one; Settings shows which.
 
 ## The browser extension
 
-Optional, for Chrome, Edge and Brave. It gives each YouTube, Spotify or Twitch tab its own player, shows live download progress with pause and resume, and brings in unread Gmail. **Settings › Setup Guide** opens its folder and explains the two steps. It talks only to FLOAT on your own PC.
+Optional, for Chrome, Edge and Brave. It gives each YouTube, Spotify or Twitch tab its own player, shows live download progress with pause and resume, and brings in unread Gmail. The setup on first start explains the two steps, and so does **Settings › Setup Guide**. It talks only to FLOAT on your own PC.
 
 ## Privacy
 

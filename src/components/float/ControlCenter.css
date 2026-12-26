@@ -253,7 +253,7 @@ button.cc-badge {
 /* ---- Dragging the brightness slider ----
    Everything but the slider steps aside, so the screen shows what changes. */
 .cc-view > .cc-column > *,
-.float-surface-top-bar {
+.float-surface-top-bar > * {
   transition: opacity 0.18s ease;
 }
 
@@ -261,12 +261,14 @@ button.cc-badge {
 .float-shell.peeking .privacy-dots,
 .float-shell.peeking .winter,
 .float-shell.peeking .snow-cap,
-.float-shell.peeking .float-surface-top-bar,
+/* Its children: the bar's own opacity is set inline, by its entrance. */
+.float-shell.peeking .float-surface-top-bar > *,
 .float-shell.peeking .cc-column > :not(.cc-brightness) {
   opacity: 0;
 }
 
+/* The panel's own look, black or glass, now that the panel isn't behind it. */
 .float-shell.peeking .cc-brightness {
-  background: rgba(20, 20, 23, 0.82);
+  background: linear-gradient(var(--fill-1), var(--fill-1)) var(--island-fill, #000);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }

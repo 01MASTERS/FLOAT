@@ -204,12 +204,16 @@
 }
 
 /* ---- Replying (WhatsApp and others with a reply box) ---- */
+.notif-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+
 .notif-reply-open {
   display: inline-flex;
   align-items: center;
-  align-self: flex-start;
   gap: 4px;
-  margin-top: 4px;
   padding: 2px 9px;
   border: none;
   border-radius: 999px;

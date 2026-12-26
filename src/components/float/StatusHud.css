@@ -360,6 +360,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 4px;
   flex-shrink: 0;
   min-width: 24px;
   height: 24px;

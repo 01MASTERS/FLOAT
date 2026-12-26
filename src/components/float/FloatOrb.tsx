@@ -1,6 +1,7 @@
 import React from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { MediaSession } from "../../platform/media";
+import { CopyCode } from "./CopyCode";
 import { AppIcon } from "./AppIcon";
 import { AudioBars } from "./AudioBars";
 import { Work, WorkIcon } from "./SplitBubble";
@@ -17,6 +18,7 @@ export interface OrbNotificationState {
   notificationId?: number;
   launchArgs?: string;
   canReply?: boolean;
+  code?: string;
 }
 
 export interface OrbFocusState {
@@ -88,6 +90,7 @@ export const FloatOrb: React.FC<FloatOrbProps> = ({
                 {showContent ? (notification?.appName || "Notification") : "Notification"}
               </span>
             </div>
+            {notification?.code && <CopyCode key={notification.notificationId} code={notification.code} hidden={!showContent} className="orb-preview-copy" />}
             {onClosePreview && (
               <button
                 type="button"

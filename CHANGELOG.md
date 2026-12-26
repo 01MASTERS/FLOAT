@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.4.0
+
+- **Copy a code in one tap.** A message with a sign-in or payment code (WhatsApp, mail, anything that notifies) gets a Copy button with the code, on its popup and under Activity. The code stays out of FLOAT's and Windows' clipboard history.
+- **Setup in the island.** The first start walks you through the browser extension and notification access, and sees for itself when each is done. The setup program no longer has pages for it. What's new › Setup Guide starts it again.
+- **Every agent tab on its own.** A side question ("btw") in the Claude app saves a copy of the whole tab, and FLOAT showed each copy as another run, stuck halfway and ahead of the real one. Copies now only count for what was asked in them.
+- **An old checklist stays gone.** Coming back to an agent tab after a while could bring up the finished list of your last request.
+- **No message missed.** A popup that arrived under another banner, such as an agent's "done", could run out before you saw it. It now waits for its turn, unless you read it elsewhere first.
+- **Newest first.** Activity › Notifications is sorted by time.
+- **Brightness, with nothing in the way.** Dragging the slider now hides the tab icons too, and the slider keeps its glass instead of turning dark.
+- **Notification access without a restart.** FLOAT starts reading notifications as soon as you allow it.
+
 ## 3.3.2
 
 - **File history.** Finished copies, moves, deletions and extractions stay in Activity › Files (or the single list) with how they ended and when. The last 50 are kept, also after a restart; clear one or all. Whatever finished has a blue tick.

@@ -32,8 +32,8 @@ struct Agent {
     id_prefix: &'static str,
     /// Conversations with a step in the last `QUIET`: (id, transcript, age).
     recent: fn(&Path) -> Vec<(String, PathBuf, Duration)>,
-    /// Where a conversation is, from the end of its transcript.
-    read: fn(&str) -> Option<State>,
+    /// Where a conversation is, from the end of its transcript, newest row first.
+    read: fn(&mut dyn Iterator<Item = Value>) -> Option<State>,
     title: fn(&Path, &str) -> Option<String>,
     /// Follow a transcript line that may change the agent's step list.
     plan: fn(&mut Plan, &Value),
@@ -84,10 +84,16 @@ enum State {
     Stopped,
 }
 
-/// The transcript's lines, newest first. The first line of a tail and a line
-/// still being written don't parse.
-fn newest_first(tail: &str) -> impl Iterator<Item = Value> + '_ {
-    tail.lines().rev().filter_map(|l| serde_json::from_str(l).ok())
+/// The conversation's own rows, newest first. The first line of a tail and a
+/// line still being written don't parse.
+fn newest_first<'a>(tail: &'a str, id: &'a str) -> impl Iterator<Item = Value> + 'a {
+    tail.lines().rev().filter_map(|l| serde_json::from_str(l).ok()).filter(move |row| is_own(row, id))
+}
+
+/// A side question or a fork in the Claude app starts with a copy of the tab
+/// it came from. The copied rows still carry that tab's id.
+fn is_own(row: &Value, id: &str) -> bool {
+    row["sessionId"].as_str().is_none_or(|session| session == id)
 }
 
 /// The checklist an agent keeps while it works, rebuilt from the calls that
@@ -107,7 +113,7 @@ struct Plan {
 }
 
 impl Plan {
-    fn follow(&mut self, agent: &Agent, transcript: &Path) -> Option<()> {
+    fn follow(&mut self, agent: &Agent, id: &str, transcript: &Path) -> Option<()> {
         let mut file = std::fs::File::open(transcript).ok()?;
         if file.metadata().ok()?.len() < self.read_to {
             *self = Plan::default();
@@ -120,7 +126,7 @@ impl Plan {
             self.read_to += line.len() as u64;
             let text = String::from_utf8_lossy(&line);
             if agent.plan_marks.iter().any(|mark| text.contains(mark)) {
-                if let Ok(row) = serde_json::from_str(&text) {
+                if let Some(row) = serde_json::from_str(&text).ok().filter(|row| is_own(row, id)) {
                     (agent.plan)(self, &row);
                 }
             }
@@ -214,6 +220,14 @@ fn antigravity_plan(plan: &mut Plan, row: &Value) {
             None => plan.replace(steps, "title"),
         }
     }
+    if is_last_word(row) {
+        plan.finished();
+    }
+}
+
+/// A reply without a tool call ends the turn.
+fn is_last_word(row: &Value) -> bool {
+    row["type"] == "PLANNER_RESPONSE" && row["tool_calls"].as_array().is_none_or(|calls| calls.is_empty())
 }
 
 fn is_plan_call(name: &str) -> bool {
@@ -287,13 +301,19 @@ fn claude_plan(plan: &mut Plan, row: &Value) {
             _ => {}
         }
     }
+    if ends_turn(row) {
+        plan.finished();
+    }
 }
 
-fn antigravity_state(tail: &str) -> Option<State> {
-    let mut steps = newest_first(tail);
+fn ends_turn(row: &Value) -> bool {
+    row["type"] == "assistant" && row["message"]["stop_reason"].as_str().is_some_and(|r| r != "tool_use")
+}
+
+fn antigravity_state(steps: &mut dyn Iterator<Item = Value>) -> Option<State> {
     let last = steps.next()?;
     let has_tools = |s: &Value| s["tool_calls"].as_array().is_some_and(|t| !t.is_empty());
-    if last["type"] == "PLANNER_RESPONSE" && !has_tools(&last) {
+    if is_last_word(&last) {
         return Some(State::Finished);
     }
     let action = std::iter::once(last)
@@ -316,15 +336,14 @@ fn is_local(content: &Value) -> bool {
     ["[Request interrupted", "<command-name>", "<local-command-", "<bash-"].iter().any(|p| text.starts_with(p))
 }
 
-fn claude_state(tail: &str) -> Option<State> {
-    let mut steps = newest_first(tail)
-        .filter(|s| (s["type"] == "user" || s["type"] == "assistant") && s["isSidechain"] != true);
+fn claude_state(rows: &mut dyn Iterator<Item = Value>) -> Option<State> {
+    let mut steps = rows.filter(|s| (s["type"] == "user" || s["type"] == "assistant") && s["isSidechain"] != true);
     let last = steps.next()?;
     if last["type"] == "user" {
         if is_local(&last["message"]["content"]) {
             return Some(State::Stopped);
         }
-    } else if last["message"]["stop_reason"].as_str().is_some_and(|r| r != "tool_use") {
+    } else if ends_turn(&last) {
         return Some(State::Finished);
     }
     let is_result = |s: &Value| s["message"]["content"][0]["type"] == "tool_result";
@@ -438,7 +457,7 @@ fn scan(agent: &Agent, root: &Path, known: &mut Known) -> Vec<Change> {
     let mut changes = Vec::new();
     let mut alive = Vec::new();
     for (id, path, age) in (agent.recent)(root) {
-        let state = read_tail(&path).as_deref().and_then(agent.read);
+        let state = read_tail(&path).and_then(|tail| (agent.read)(&mut newest_first(&tail, &id)));
         if state == Some(State::Stopped) {
             continue;
         }
@@ -446,7 +465,7 @@ fn scan(agent: &Agent, root: &Path, known: &mut Known) -> Vec<Change> {
         match state {
             Some(State::Running(action)) => {
                 let plan = plans.entry(id.clone()).or_default();
-                let _ = plan.follow(agent, &path);
+                let _ = plan.follow(agent, &id, &path);
                 let now = (action.clone(), plan.steps(), plan.tokens);
                 if shown.get(&id) != Some(&now) {
                     let steps = now.1.clone();
@@ -456,7 +475,7 @@ fn scan(agent: &Agent, root: &Path, known: &mut Known) -> Vec<Change> {
             }
             Some(State::Finished) if age >= SETTLE && shown.remove(&id).is_some() => {
                 let plan = plans.entry(id.clone()).or_default();
-                let _ = plan.follow(agent, &path);
+                let _ = plan.follow(agent, &id, &path);
                 changes.push(Change::Done { id, steps: plan.finished() });
             }
             _ => {}
@@ -565,7 +584,7 @@ mod tests {
     const FINAL: &str = r#"{"type":"PLANNER_RESPONSE","status":"DONE","content":"All done"}"#;
 
     fn turn(lines: &[&str]) -> State {
-        antigravity_state(&lines.join("\n")).unwrap()
+        antigravity_state(&mut newest_first(&lines.join("\n"), "conv-1")).unwrap()
     }
 
     #[test]
@@ -579,7 +598,7 @@ mod tests {
         assert_eq!(turn(&[CALL, FINAL, USER]), State::Running(None));
         // Cut-off first line, half-written last line.
         assert_eq!(turn(&[r#"ls":[]}"#, USER, CALL, r#"{"type":"GEN"#]), building);
-        assert_eq!(antigravity_state("not json"), None);
+        assert_eq!(antigravity_state(&mut newest_first("not json", "conv-1")), None);
     }
 
     #[test]
@@ -632,7 +651,7 @@ mod tests {
         const HELPER: &str = r#"{"type":"assistant","isSidechain":true,"message":{"stop_reason":"end_turn","content":[]}}"#;
         const TITLES: &str = r#"{"type":"custom-title","customTitle":"Release 3.2"}
 {"type":"ai-title","aiTitle":"Build the app"}"#;
-        let state = |lines: &[&str]| claude_state(&lines.join("\n")).unwrap();
+        let state = |lines: &[&str]| claude_state(&mut newest_first(&lines.join("\n"), "s1")).unwrap();
         let doing = |what: &str| State::Running(Some(what.into()));
 
         assert_eq!(state(&[ASK]), State::Running(None));
@@ -644,7 +663,7 @@ mod tests {
         assert_eq!(state(&[ASK, BASH, ANSWER, ASK]), State::Running(None));
         assert_eq!(state(&[ASK, BASH, STOP]), State::Stopped);
         assert_eq!(state(&[ASK, ANSWER, LOCAL]), State::Stopped);
-        assert_eq!(claude_state(TITLES), None);
+        assert_eq!(claude_state(&mut newest_first(TITLES, "s1")), None);
 
         let projects = std::env::temp_dir().join(format!("float-claude-{}", std::process::id()));
         std::fs::create_dir_all(projects.join("app")).unwrap();
@@ -717,6 +736,44 @@ mod tests {
     }
 
     #[test]
+    fn a_copied_transcript_is_not_the_tab_it_came_from() {
+        // A "btw" question in the Claude app starts a file with all of the tab's rows in it.
+        const ASK: &str = r#"{"type":"user","sessionId":"tab","message":{"content":"build it"}}"#;
+        const PLAN: &str = r#"{"type":"assistant","sessionId":"tab","message":{"stop_reason":"tool_use","content":[{"type":"tool_use","name":"TodoWrite","input":{"todos":[{"content":"One","status":"in_progress"}]}}]}}"#;
+        const BASH: &str = r#"{"type":"assistant","sessionId":"tab","message":{"stop_reason":"tool_use","content":[{"type":"tool_use","name":"Bash","input":{"description":"Build the app"}}]}}"#;
+        const SIDE: &str = r#"{"type":"user","sessionId":"side","message":{"content":"btw, which port?"}}"#;
+        let projects = std::env::temp_dir().join(format!("float-copies-{}", std::process::id()));
+        std::fs::create_dir_all(projects.join("app")).unwrap();
+        let write = |id: &str, rows: &[&str]| std::fs::write(projects.join("app").join(format!("{id}.jsonl")), rows.join("\n") + "\n").unwrap();
+        write("tab", &[ASK, PLAN, BASH]);
+        write("side", &[ASK, PLAN, BASH]);
+        let mut known = Known::default();
+        let one = vec![TaskStep { title: "One".into(), status: "in_progress".into() }];
+        let running = Change::Running { id: "tab".into(), action: Some("Build the app".into()), steps: one };
+        assert_eq!(scan(&CLAUDE, &projects, &mut known), [running], "only the tab itself is at work");
+        write("side", &[ASK, PLAN, BASH, SIDE]);
+        let asked = Change::Running { id: "side".into(), action: None, steps: vec![] };
+        assert_eq!(scan(&CLAUDE, &projects, &mut known), [asked], "the copy only has what was asked in it");
+        std::fs::remove_dir_all(&projects).unwrap();
+    }
+
+    #[test]
+    fn a_finished_list_does_not_come_back() {
+        use serde_json::json;
+        let ask = json!({"type": "user", "message": {"content": "next"}});
+        let list = json!({"type": "assistant", "message": {"stop_reason": "tool_use", "content": [{"type": "tool_use", "name": "TodoWrite", "input": {"todos": [{"content": "One", "status": "completed"}, {"content": "Two", "status": "in_progress"}]}}]}});
+        let end = json!({"type": "assistant", "message": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "Done"}]}});
+        let read_again = plan_after(&CLAUDE, &[ask.clone(), list.clone(), end, ask.clone()]);
+        assert!(read_again.steps().is_empty(), "the last step was left open, but that turn is over");
+        assert_eq!(marks(&plan_after(&CLAUDE, &[ask.clone(), list, ask]).steps()), "x>", "still at it");
+
+        let ask = json!({"type": "USER_INPUT"});
+        let list = json!({"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "update_steps", "args": {"steps": [{"title": "One", "status": "in_progress"}]}}]});
+        let end = json!({"type": "PLANNER_RESPONSE", "content": "Done"});
+        assert!(plan_after(&ANTIGRAVITY, &[ask.clone(), list, end, ask]).steps().is_empty());
+    }
+
+    #[test]
     fn counts_each_reply_once() {
         use serde_json::json;
         let reply = |id: &str, out: u64| json!({"type": "assistant", "message": {"id": id, "content": [], "usage": {"input_tokens": 4, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 5000, "output_tokens": out}}});
@@ -761,16 +818,16 @@ mod tests {
         let row = |steps: &str| format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","name":"TodoWrite","input":{{"todos":[{steps}]}}}}]}}}}"#);
         std::fs::write(&file, row(r#"{"content":"One","status":"in_progress"}"#) + "\n").unwrap();
         let mut plan = Plan::default();
-        plan.follow(&CLAUDE, &file).unwrap();
+        plan.follow(&CLAUDE, "s1", &file).unwrap();
         assert_eq!(marks(&plan.steps()), ">");
         let next = row(r#"{"content":"One","status":"completed"}"#);
         let mut out = std::fs::File::options().append(true).open(&file).unwrap();
         out.write_all(&next.as_bytes()[..40]).unwrap();
-        plan.follow(&CLAUDE, &file).unwrap();
+        plan.follow(&CLAUDE, "s1", &file).unwrap();
         assert_eq!(marks(&plan.steps()), ">", "a half-written line waits");
         out.write_all(&next.as_bytes()[40..]).unwrap();
         out.write_all(b"\n").unwrap();
-        plan.follow(&CLAUDE, &file).unwrap();
+        plan.follow(&CLAUDE, "s1", &file).unwrap();
         assert_eq!(marks(&plan.steps()), "x");
         std::fs::remove_file(&file).unwrap();
     }

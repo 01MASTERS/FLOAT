@@ -86,6 +86,7 @@ import { useHello } from "./useHello";
 import { addToFileHistory, clearFileHistory, isDone, loadFileHistory, removeFromFileHistory } from "../../services/fileHistory";
 import { playDemosOnRequest } from "../../services/demo";
 import { SnowCap, Snowfall } from "./Winter";
+import { isSetupStepDone, SETUP_CHECK_MS, SETUP_STEPS, setupStep } from "./SetupSteps";
 import { shouldShowWelcome } from "./Welcome";
 import "./FloatShell.css";
 
@@ -155,6 +156,8 @@ const QUICK_ACTIONS_HEIGHT = 48;
 // Must match the native window width (window.rs) and #root's padding-top.
 const WINDOW_WIDTH = 720;
 const ROOT_SCALE = 0.85;
+// --r-tile, for the native glass.
+const TILE_RADIUS = 14;
 const HIT_BUFFER = 2; // 2px buffer to eliminate border-crossing hover jitter (Decision D-12)
 const BUBBLE_GAP = 8;
 // Long enough for the morph spring to settle before hit regions shrink.
@@ -710,6 +713,7 @@ const FloatShell: React.FC = () => {
         body: next.body,
         notificationId: next.id,
         launchArgs: next.launchArgs,
+        code: next.code,
       });
     }
   }, [dismissKind]);
@@ -950,6 +954,20 @@ const FloatShell: React.FC = () => {
     };
   }, [collapse]);
 
+  // The setup sends you to the browser or Windows Settings, which closes the
+  // panel: come back by itself once that step is done.
+  useEffect(() => {
+    const step = setupStep();
+    if (isExpanded || step === null || step >= SETUP_STEPS) return;
+    let waiting = false;
+    const id = setInterval(async () => {
+      const done = await isSetupStepDone(step);
+      if (done && waiting) transitionTo("expanded", "setup-step-done");
+      waiting = !done;
+    }, SETUP_CHECK_MS);
+    return () => clearInterval(id);
+  }, [isExpanded, transitionTo]);
+
   // Tray icon, global hotkey and second launches
   useEffect(() => {
     let isMounted = true;
@@ -1096,6 +1114,8 @@ const FloatShell: React.FC = () => {
 
   // The notification behind the current call banner, if any.
   const callNotificationRef = useRef<number | null>(null);
+  // The one that popped up last, or is waiting to.
+  const popupIdRef = useRef<number | null>(null);
 
   const syncNotificationSnapshot = useCallback((items: NotificationItem[]) => {
     notificationsRef.current = items;
@@ -1124,6 +1144,7 @@ const FloatShell: React.FC = () => {
         body: latest?.body,
         notificationId: latest?.id,
         launchArgs: latest?.launchArgs,
+        code: latest?.code,
       }));
     }
   }, [dismissKind]);
@@ -1168,6 +1189,8 @@ const FloatShell: React.FC = () => {
           callNotificationRef.current = null;
           dismissKind("call");
         }
+        // Read elsewhere before its popup had a turn.
+        if (remId === popupIdRef.current && primaryRef.current?.kind !== "notification") dismissKind("notification");
         next = next.filter((n) => n.id !== remId);
       }
       if (!payload.hasNotification) {
@@ -1188,6 +1211,7 @@ const FloatShell: React.FC = () => {
           body: payload.body ?? next[0]?.body,
           notificationId: payload.item?.id ?? next[0]?.id,
           launchArgs: payload.item?.launchArgs ?? next[0]?.launchArgs,
+          code: payload.item ? payload.item.code : next[0]?.code,
         });
 
         const item = payload.item;
@@ -1217,6 +1241,7 @@ const FloatShell: React.FC = () => {
           );
         } else if (payload.isNew && cfg.notificationPresence) {
           if (cfg.notificationPreview) {
+            popupIdRef.current = payload.item?.id ?? null;
             const openedPreview = visualModeRef.current === "orb";
             if (openedPreview) {
               setNotificationPreviewOpen(true);
@@ -1234,9 +1259,10 @@ const FloatShell: React.FC = () => {
                 body: payload.body,
                 launchArgs: payload.item?.launchArgs,
                 canReply: payload.item?.canReply,
+                code: payload.item?.code,
               },
               // A moment longer when there is something to press.
-              payload.item?.canReply ? NOTIFICATION_REPLY_DWELL_MS : NOTIFICATION_DWELL_MS,
+              payload.item?.canReply || payload.item?.code ? NOTIFICATION_REPLY_DWELL_MS : NOTIFICATION_DWELL_MS,
               () => {
                 if (openedPreview) setNotificationPreviewOpen(false);
               }
@@ -1675,7 +1701,12 @@ const FloatShell: React.FC = () => {
     });
     outlineRef.current?.querySelectorAll("path").forEach((path) => path.setAttribute("d", d));
     if (clipRef.current) clipRef.current.style.clipPath = `path("${d}")`;
-    if (glassRef.current && !isAutoHiddenRef.current && !peekingRef.current) {
+    const slider = peekingRef.current ? shellRef.current?.querySelector(".cc-brightness")?.getBoundingClientRect() : null;
+    if (glassRef.current && !isAutoHiddenRef.current && slider) {
+      // Only the brightness slider is left, so the glass shrinks to it.
+      const radius = TILE_RADIUS * ROOT_SCALE;
+      setBackdrop({ x: slider.x, y: slider.y, width: slider.width, height: slider.height, topRadius: radius, bottomRadius: radius });
+    } else if (glassRef.current && !isAutoHiddenRef.current) {
       const width = f.width * f.scale * ROOT_SCALE;
       const height = f.height * f.scale * ROOT_SCALE;
       const y = f.y * ROOT_SCALE;
@@ -1713,7 +1744,7 @@ const FloatShell: React.FC = () => {
 
   // Glass switching on or off outside a morph (e.g. from Settings).
   useEffect(() => {
-    if (glass && !isAutoHidden && !peeking) drawFrame();
+    if (glass && !isAutoHidden) drawFrame();
     else setBackdrop(null);
   }, [glass, isAutoHidden, peeking, drawFrame]);
 
@@ -2116,6 +2147,7 @@ const FloatShell: React.FC = () => {
             from: newest.from,
             subject: newest.subject,
             url: newest.url,
+            code: newest.code,
           },
           6000
         );
@@ -2227,6 +2259,7 @@ const FloatShell: React.FC = () => {
           notificationId: primary.notificationId,
           launchArgs: primary.launchArgs,
           canReply: primary.canReply,
+          code: primary.code,
         }
       : effectiveNotificationState;
 

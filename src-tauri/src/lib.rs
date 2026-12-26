@@ -32,6 +32,7 @@ mod memory;
 mod micmute;
 mod notifications;
 mod origin;
+mod otp;
 mod paste;
 mod search;
 mod settingswin;
@@ -151,6 +152,7 @@ pub fn run() {
             connectivity::bluetooth_pair,
             clipboard::get_clipboard_history,
             clipboard::copy_clipboard_entry,
+            clipboard::copy_code,
             clipboard::remove_clipboard_entry,
             clipboard::clear_clipboard_history,
             clipboard::set_clipboard_history_enabled,

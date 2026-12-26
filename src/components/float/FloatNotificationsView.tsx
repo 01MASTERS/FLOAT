@@ -15,6 +15,7 @@ import {
 } from "../../platform";
 import { isDone, PastFileOp, pastTitle } from "../../services/fileHistory";
 import { loadSettings, subscribeToSettings } from "../../services/settings";
+import { CopyCode } from "./CopyCode";
 import { AppIcon, DoneTick, GmailIcon, OriginIcon } from "./AppIcon";
 import { FILE_OP_ICONS } from "./StatusHud";
 import "./FloatNotificationsView.css";
@@ -169,19 +170,24 @@ const NotificationRow: React.FC<Placed & { item: NotificationItem; exit: RowExit
           </span>
         </div>
         {item.body && <span className="notif-body">{item.body}</span>}
-        {item.canReply && !replying && (
-          <button
-            type="button"
-            className="notif-reply-open"
-            onClick={(e) => {
-              e.stopPropagation();
-              onReply(true);
-            }}
-            data-no-drag="true"
-          >
-            <Reply size={12} strokeWidth={2.4} />
-            Reply
-          </button>
+        {(item.canReply || item.code) && !replying && (
+          <span className="notif-actions">
+            {item.code && <CopyCode code={item.code} className="notif-reply-open" />}
+            {item.canReply && (
+              <button
+                type="button"
+                className="notif-reply-open"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onReply(true);
+                }}
+                data-no-drag="true"
+              >
+                <Reply size={12} strokeWidth={2.4} />
+                Reply
+              </button>
+            )}
+          </span>
         )}
         {replying && (
           <form
@@ -241,6 +247,11 @@ const MailRow: React.FC<Placed & { msg: MailMessage; exit: RowExit; onDismiss: (
         <strong>{msg.from}</strong>
         {msg.snippet ? ` · ${msg.snippet}` : ""}
       </span>
+      {msg.code && (
+        <span className="notif-actions">
+          <CopyCode code={msg.code} className="notif-reply-open" />
+        </span>
+      )}
     </div>
     <DismissButton label={`Clear "${msg.subject}"`} title="Clear here. It stays unread in Gmail" onDismiss={onDismiss} />
   </motion.div>
@@ -294,7 +305,7 @@ export const FloatNotificationsView: React.FC<FloatNotificationsViewProps> = ({
     ...mails.map((msg) => ({ at: msg.receivedMs, msg })),
     ...past.map((job) => ({ at: job.at, job })),
   ];
-  if (single) timed.sort((a, b) => b.at - a.at);
+  timed.sort((a, b) => b.at - a.at);
   // An open reply box pushes the rows below it down as well.
   const placeOf = (i: number) => `${jobs.length + downloads.length + i}:${replying}`;
   const needsMailSetup = !single && tab === "gmail" && !mail?.signedIn;

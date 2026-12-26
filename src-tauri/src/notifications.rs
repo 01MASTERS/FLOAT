@@ -30,6 +30,9 @@ pub struct NotificationItem {
     /// It came with a reply box, as WhatsApp's do.
     #[serde(rename = "canReply", default)]
     pub can_reply: bool,
+    /// The one-time code in it, to copy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 #[derive(Clone, Serialize, Debug)]
@@ -713,31 +716,22 @@ fn extract_item(n: &windows::UI::Notifications::UserNotification) -> Option<Noti
         .map(|h| h.to_string())
         .unwrap_or_else(|| "App".to_string());
 
-    let mut title = String::new();
-    let mut body = String::new();
-
+    let mut lines = Vec::new();
     if let Ok(notif) = n.Notification() {
         if let Ok(visual) = notif.Visual() {
             if let Ok(bindings) = visual.Bindings() {
                 for binding in bindings {
                     if let Ok(texts) = binding.GetTextElements() {
-                        let mut iter = texts.into_iter();
-                        if let Some(t1) = iter.next() {
-                            if let Ok(hstring) = t1.Text() {
-                                title = hstring.to_string();
-                            }
-                        }
-                        if let Some(t2) = iter.next() {
-                            if let Ok(hstring) = t2.Text() {
-                                body = hstring.to_string();
-                            }
-                        }
+                        lines = texts.into_iter().map(|t| t.Text().map(|h| h.to_string()).unwrap_or_default()).collect();
                         break;
                     }
                 }
             }
         }
     }
+
+    let title = lines.first().cloned().unwrap_or_default();
+    let body = lines.get(1).cloned().unwrap_or_default();
 
     let toast_meta = get_toast_metadata_from_db(id);
     let launch_args = toast_meta.launch_args;
@@ -779,7 +773,14 @@ fn extract_item(n: &windows::UI::Notifications::UserNotification) -> Option<Noti
         icon_url,
         launch_args,
         can_reply: toast_meta.reply.is_some(),
+        // From every line: mail apps put the message itself in the third.
+        code: crate::otp::find(&lines.join("\n")),
     })
+}
+
+/// Windows lists them in an order of its own.
+fn newest_first(items: &mut [NotificationItem]) {
+    items.sort_by_key(|i| std::cmp::Reverse(i.timestamp));
 }
 
 fn added_payload(item: Option<NotificationItem>) -> NotificationPresencePayload {
@@ -826,6 +827,7 @@ fn cleared_payload() -> NotificationPresencePayload {
 
 const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(1500);
 const RECONCILE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(2500);
+const ACCESS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 
 async fn sync_with_listener(
     app: &AppHandle,
@@ -962,9 +964,12 @@ async fn setup_notification_listener(
 
     dlog!("[NOTIFICATIONS] Resolved access status: {:?}", access_status);
 
+    // The setup asks for this while FLOAT is running, so wait for the switch.
     if access_status != UserNotificationListenerAccessStatus::Allowed {
-        dlog!("[NOTIFICATIONS] Notification access not allowed ({:?}). Listener will remain inactive.", access_status);
-        return Ok(());
+        dlog!("[NOTIFICATIONS] Notification access not allowed ({:?}). Waiting for it.", access_status);
+        while !notification_access() {
+            tokio::time::sleep(ACCESS_INTERVAL).await;
+        }
     }
 
     // Seed initial active notifications on startup
@@ -978,6 +983,7 @@ async fn setup_notification_listener(
                         initial_items.push(item);
                     }
                 }
+                newest_first(&mut initial_items);
                 dlog!("[NOTIFICATIONS] Initial active toast count seeded: {}", ids.len());
             }
 
@@ -1293,6 +1299,7 @@ pub async fn get_active_notifications(
                         items.push(item);
                     }
                 }
+                newest_first(&mut items);
                 let became_empty = if let Ok(mut ids) = state.active_ids.lock() {
                     let was_non_empty = !ids.is_empty();
                     *ids = current;

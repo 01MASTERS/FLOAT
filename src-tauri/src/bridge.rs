@@ -138,6 +138,9 @@ pub struct MailMessage {
     /// Always built here from `id`: the click opens it in the browser.
     #[serde(default)]
     pub url: String,
+    /// The one-time code in it, to copy; found here as well.
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 /// Gmail's message ids are hex; anything else doesn't get into a link.
@@ -147,6 +150,7 @@ fn clean_mail(mut mail: MailStatus) -> MailStatus {
     mail.messages.truncate(20);
     for m in &mut mail.messages {
         m.url = format!("https://mail.google.com/mail/u/0/#all/{}", m.id);
+        m.code = crate::otp::find(&format!("{}\n{}", m.subject, m.snippet));
     }
     mail
 }

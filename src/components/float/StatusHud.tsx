@@ -9,6 +9,7 @@ import { Letters } from "./Letters";
 import { say } from "../../services/messages";
 import { controlChromeDownload, openBrowserUrl, openDownload } from "../../platform";
 import { AppIcon, DoneTick, GmailIcon, OriginIcon } from "./AppIcon";
+import { CopyCode } from "./CopyCode";
 import { agentOf, AgentPet } from "./AgentMark";
 import { Elapsed } from "./Elapsed";
 import "./StatusHud.css";
@@ -287,8 +288,7 @@ const FileOpHud: React.FC<{ activity: FileOpActivity }> = ({ activity: { op, oth
 };
 
 const GmailHud: React.FC<{ activity: GmailActivity }> = ({ activity }) => (
-  <button
-    type="button"
+  <div
     className="status-hud status-hud-click"
     onClick={(e) => {
       e.stopPropagation();
@@ -302,7 +302,8 @@ const GmailHud: React.FC<{ activity: GmailActivity }> = ({ activity }) => (
       <span className="status-hud-label status-hud-file">{activity.subject}</span>
       <span className="status-hud-sublabel">{activity.from}</span>
     </div>
-  </button>
+    {activity.code && <CopyCode key={activity.id} code={activity.code} className="status-hud-btn" />}
+  </div>
 );
 
 const AntigravityTaskHud: React.FC<{ activity: AntigravityTaskActivity }> = ({ activity }) => {
