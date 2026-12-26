@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.4.1
+
+- **A sign that an update is out.** Next to the once-a-day offer, a small blue arrow stays on the resting island and in the panel's top bar until you update. Click the one in the panel to update. Later only puts the offer away.
+
 ## 3.4.0
 
 - **Copy a code in one tap.** A message with a sign-in or payment code (WhatsApp, mail, anything that notifies) gets a Copy button with the code, on its popup and under Activity. The code stays out of FLOAT's and Windows' clipboard history.

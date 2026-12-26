@@ -63,6 +63,7 @@ import {
   subscribeToSettings,
 } from "../services/settings";
 import { DemoKind, requestDemo } from "../services/demo";
+import { saveUpdateCheck } from "../services/updates";
 import type { MessageFrequency } from "../services/hello";
 import { snippetList, useSnippets } from "../activities/snippetsStore";
 import { isAppointment } from "../components/float/Widgets";
@@ -658,7 +659,10 @@ const UpdatesPage: React.FC = () => {
   const check = () => {
     setState({ step: "checking" });
     checkForUpdate()
-      .then((info) => setState({ step: "checked", info }))
+      .then((info) => {
+        saveUpdateCheck({ latest: info.latest });
+        setState({ step: "checked", info });
+      })
       .catch((e) => setState({ step: "error", text: String(e) }));
   };
   const install = (info: UpdateInfo) => {

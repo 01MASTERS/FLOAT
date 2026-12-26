@@ -137,6 +137,21 @@
   margin-left: 6px;
 }
 
+/* A newer FLOAT is out. */
+.idle-notch-update {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: #5ea9ff;
+}
+
+.idle-notch-update + .idle-notch-unread {
+  margin-left: 0;
+}
+
+.idle-notch-date .idle-notch-update {
+  margin-left: 6px;
+}
+
 /* The time (and date, taking turns) on the left of the resting island. */
 .idle-clock {
   position: relative;
@@ -309,6 +324,7 @@
   margin: 0 -4px 1px auto;
 }
 
+.idle-notch-update + .idle-notch-tree,
 .idle-notch-unread + .idle-notch-tree {
   margin-left: 2px;
 }

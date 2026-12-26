@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Bell, Calendar, CircleCheck, CloudSun, House, Inbox, ListChecks, Search, SlidersHorizontal, Timer } from "lucide-react";
+import { ArrowDownCircle, Bell, Calendar, CircleCheck, CloudSun, House, Inbox, ListChecks, Search, SlidersHorizontal, Timer } from "lucide-react";
 import { MediaSession, MultiSessionState } from "../../platform/media";
 import { AntigravityTaskItem, ChromeDownloadItem, FileOp, getPasteHotkey, getSearchHotkey, MailStatus, NotificationItem, openSettingsWindow } from "../../platform";
 import type { PastFileOp } from "../../services/fileHistory";
@@ -41,6 +41,8 @@ interface FloatSurfaceProps {
   /** The brightness slider is being dragged: show the screen behind the panel. */
   onPeek?: (peeking: boolean) => void;
   focusActive?: boolean;
+  /** A newer FLOAT that is out, or null. */
+  newVersion?: string | null;
   christmas?: boolean;
   /** Switch to a tab from outside (the search hotkey); a new nonce re-applies it. */
   request?: SurfaceRequest | null;
@@ -99,6 +101,7 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
   onDismissMail = () => {},
   onPeek = () => {},
   focusActive = false,
+  newVersion = null,
   christmas = false,
   request = null,
   onTabChange,
@@ -293,7 +296,25 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
           <div className="float-surface-handle" />
         </button>
 
-        <div className="float-surface-nav">{RIGHT_TABS.map(tabButton)}</div>
+        <div className="float-surface-nav">
+          {newVersion && (
+            <button
+              type="button"
+              className="float-surface-nav-btn update"
+              onClick={(e) => {
+                e.stopPropagation();
+                openSettingsWindow("updates-check");
+                onCollapse();
+              }}
+              data-no-drag="true"
+              aria-label={`Update to FLOAT ${newVersion}`}
+              title={`FLOAT ${newVersion} is available`}
+            >
+              <ArrowDownCircle size={16} strokeWidth={2.2} />
+            </button>
+          )}
+          {RIGHT_TABS.map(tabButton)}
+        </div>
       </motion.div>
 
       <motion.div

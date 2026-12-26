@@ -101,6 +101,10 @@
   color: var(--text-1);
 }
 
+.float-surface-nav-btn.update {
+  color: #5ea9ff;
+}
+
 .float-surface-nav-btn.active {
   background: var(--fill-2);
   color: var(--text-1);

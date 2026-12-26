@@ -31,6 +31,8 @@ interface FloatPillProps {
   showPresence?: boolean;
   showContent?: boolean;
   idleClock?: IdleClock;
+  /** A newer FLOAT that is out, or null. */
+  newVersion?: string | null;
   christmas?: boolean;
   volume?: VolumeActivity | null;
   status?: StatusActivity | null;
@@ -59,6 +61,7 @@ export const FloatPill: React.FC<FloatPillProps> = ({
   showPresence = true,
   showContent = true,
   idleClock = "off",
+  newVersion = null,
   christmas = false,
   volume = null,
   status = null,
@@ -246,7 +249,7 @@ export const FloatPill: React.FC<FloatPillProps> = ({
         ) : media?.hasMedia ? (
           <MediaWidgetPill media={media} sessionCount={sessionCount} isPreview={isPreview} />
         ) : (
-          <IdleNotch isPreview={isPreview} hasUnread={hasPresence} clock={idleClock} christmas={christmas} />
+          <IdleNotch isPreview={isPreview} hasUnread={hasPresence} clock={idleClock} newVersion={newVersion} christmas={christmas} />
         )}
           </motion.div>
         </AnimatePresence>

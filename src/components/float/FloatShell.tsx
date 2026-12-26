@@ -88,6 +88,8 @@ import { playDemosOnRequest } from "../../services/demo";
 import { SnowCap, Snowfall } from "./Winter";
 import { isSetupStepDone, SETUP_CHECK_MS, SETUP_STEPS, setupStep } from "./SetupSteps";
 import { shouldShowWelcome } from "./Welcome";
+import { loadUpdateCheck, pendingUpdate, saveUpdateCheck } from "../../services/updates";
+import { version } from "../../../package.json";
 import "./FloatShell.css";
 
 export type IslandVisualMode = "orb" | "compact" | "compactPreview" | "expanded";
@@ -418,7 +420,9 @@ const FloatShell: React.FC = () => {
 
   // --- Update available ---------------------------------------------------
   // Once a day (and shortly after launch) ask GitHub for the latest version.
-  // A newer one is offered once in the island; Later hides it for that version.
+  // A newer one is offered once in the island; Later hides that offer. A small
+  // arrow on the island and in the panel stays until you update.
+  const [newVersion, setNewVersion] = useState(() => pendingUpdate(version));
   const updateOfferRef = useRef<{ version: string } | null>(null);
   const showUpdate = useCallback(
     (version: string, ms: number) =>
@@ -426,27 +430,15 @@ const FloatShell: React.FC = () => {
     [show]
   );
   useEffect(() => {
-    const KEY = "float_update_check_v1";
     const DAY = 24 * 60 * 60_000;
-    const read = (): { at: number; dismissed: string } => {
-      try {
-        return { at: 0, dismissed: "", ...JSON.parse(localStorage.getItem(KEY) || "{}") };
-      } catch {
-        return { at: 0, dismissed: "" };
-      }
-    };
     const check = () => {
       if (!settingsRef.current.autoUpdateCheck) return;
-      const saved = read();
-      if (Date.now() - saved.at < DAY) return;
+      if (Date.now() - loadUpdateCheck().at < DAY) return;
       checkForUpdate()
         .then((info) => {
-          try {
-            localStorage.setItem(KEY, JSON.stringify({ ...read(), at: Date.now() }));
-          } catch {
-            // Not saved; it checks again next time.
-          }
-          if (info.available && info.latest !== read().dismissed) {
+          saveUpdateCheck({ at: Date.now(), latest: info.latest });
+          setNewVersion(pendingUpdate(version));
+          if (info.available && info.latest !== loadUpdateCheck().dismissed) {
             updateOfferRef.current = { version: info.latest };
             showUpdate(info.latest, 20_000);
           }
@@ -455,21 +447,18 @@ const FloatShell: React.FC = () => {
     };
     const first = setTimeout(check, 20_000);
     const every = setInterval(check, 60 * 60_000);
+    // Found by "Check now" in Settings.
+    const onStorage = () => setNewVersion(pendingUpdate(version));
+    window.addEventListener("storage", onStorage);
     return () => {
+      window.removeEventListener("storage", onStorage);
       clearTimeout(first);
       clearInterval(every);
     };
   }, [showUpdate]);
 
   const handleUpdateLater = useCallback(() => {
-    const version = updateOfferRef.current?.version;
-    try {
-      const KEY = "float_update_check_v1";
-      const saved = JSON.parse(localStorage.getItem(KEY) || "{}");
-      localStorage.setItem(KEY, JSON.stringify({ ...saved, dismissed: version ?? "" }));
-    } catch {
-      // Not saved; the offer may come back tomorrow.
-    }
+    saveUpdateCheck({ dismissed: updateOfferRef.current?.version ?? "" });
     dismissKind("update");
   }, [dismissKind]);
 
@@ -2354,6 +2343,7 @@ const FloatShell: React.FC = () => {
             onDismissMail={handleDismissMail}
             onPeek={setPeeking}
             focusActive={focusState?.status === "active"}
+            newVersion={newVersion}
             christmas={christmas}
             request={surfaceRequest}
             onTabChange={(tab) => {
@@ -2404,6 +2394,7 @@ const FloatShell: React.FC = () => {
             showPresence={settings.notificationPresence}
             showContent={settings.notificationContent}
             idleClock={settings.idleClock}
+            newVersion={newVersion}
             christmas={christmas}
             calendarAlert={primary?.kind === "calendarAlert" ? primary : null}
             onDismissAlert={() => dismissKind("calendarAlert")}
