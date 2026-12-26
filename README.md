@@ -46,7 +46,7 @@ Claude Code and Antigravity show up on their own, with nothing to set up: the ch
 
 <img src="assets/screenshots/panel-activity.png" width="720" alt="The Activity list: a zip being extracted, a download and a notification">
 
-Windows notifications, unread Gmail, downloads and file jobs, each with the icon of the app it came from. Keep them on separate tabs or in one list, and clear one or all.
+Windows notifications, unread Gmail, downloads and file jobs, each with the icon of the app it came from. Finished copies, moves, deletions and extractions stay as a history. Keep them on separate tabs or in one list, and clear one or all.
 
 <img src="assets/screenshots/panel-reply.png" width="720" alt="Replying to a WhatsApp message from the island">
 
@@ -135,7 +135,7 @@ npm run tauri dev
 |:--|:--|
 | Build the setup program | `npm run tauri build -- --bundles nsis` |
 | Run the native tests | `cargo test` in `src-tauri` |
-| Run the message and holiday tests | `node --test scripts/hello.test.mjs scripts/holidays.test.mjs` |
+| Run the message, holiday and file history tests | `node --test scripts/hello.test.mjs scripts/holidays.test.mjs scripts/file-history.test.mjs` |
 | Build the MSIX package | `.\scripts\package-msix.ps1` |
 
 FLOAT is a [Tauri 2](https://tauri.app) app: the island is React and TypeScript in [`src`](src), and everything that touches Windows is Rust in [`src-tauri/src`](src-tauri/src). The [developer guide](docs/DEVELOPMENT.md) goes deeper, and [CONTRIBUTING.md](CONTRIBUTING.md) explains how to send a change.

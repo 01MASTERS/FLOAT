@@ -216,7 +216,7 @@ Besides music and notifications, the notch briefly shows:
 - **Camera / Microphone in use**, naming the app; small green (camera) and orange (microphone) dots stay beside the notch while in use.
 - **Focus** turning on or off.
 - **Timer** countdowns (they take over the notch and move music to the side bubble) and a chime when one finishes.
-- **Files** being copied, moved, deleted or extracted in Explorer, 7-Zip or WinRAR, with percentage and time left.
+- **Files** being copied, moved, deleted or extracted in Explorer, 7-Zip or WinRAR, with percentage and time left. The last 50 stay as a history, on this PC only. "Last seen at 62%" means the progress window closed before FLOAT saw it finish: it was cancelled, or very quick.
 - **Downloads** starting and finishing, with **Open** and **Show in folder**.
 - **Added to Shelf** after you drop files on the notch.
 

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { CircleAlert, CircleDashed, X } from "lucide-react";
 import { AntigravityTaskItem, dismissAntigravityTask, TaskStep } from "../../platform";
 import { AGENT_NAME, AgentIcon, agentOf, AgentPet } from "./AgentMark";
+import { DoneTick } from "./AppIcon";
 import { Elapsed } from "./Elapsed";
 import "./AgentsView.css";
 
@@ -14,14 +15,6 @@ const WorkingDots: React.FC = () => (
     {DOTS.map(([x, y], turn) => (
       <circle key={turn} cx={x} cy={y} r="2.2" style={{ animationDelay: `${turn * 0.25 - 1}s` }} />
     ))}
-  </svg>
-);
-
-/** A solid disc with the tick cut out of it. */
-const DoneTick: React.FC = () => (
-  <svg width="15" height="15" viewBox="0 0 15 15" role="img" aria-label="Done">
-    <circle cx="7.5" cy="7.5" r="7" fill="currentColor" />
-    <path d="M4.5 7.8l2.1 2.1 4-4.3" fill="none" stroke="#000" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
 

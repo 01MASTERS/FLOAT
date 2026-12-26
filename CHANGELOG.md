@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.3.2
+
+- **File history.** Finished copies, moves, deletions and extractions stay in Activity › Files (or the single list) with how they ended and when. The last 50 are kept, also after a restart; clear one or all. Whatever finished has a blue tick.
+
 ## 3.3.1
 
 - **Less memory.** A few seconds after the panel closes, FLOAT hands back the memory its web engine isn't using: roughly half as much in use at rest in our tests, with every feature still running.

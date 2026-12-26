@@ -3,12 +3,12 @@ import { AntigravityTaskActivity, BatteryActivity, ChromeDownloadActivity, Downl
 import { TimerIcon } from "./Timer";
 import { TrayIcon } from "./Shelf";
 import { formatTimer } from "../../activities/timerStore";
-import { AlertCircle, Archive, ArrowDownToLine, Bluetooth, CheckCircle2, Copy, FolderInput, FolderOpen, Headphones, Mic, MicOff, Moon, Pause, Phone, Play, ScanText, Share2, PackageOpen, Speaker, Sun, Trash2, Zap } from "lucide-react";
+import { AlertCircle, Archive, ArrowDownToLine, Bluetooth, Copy, FolderInput, FolderOpen, Headphones, Mic, MicOff, Moon, Pause, Phone, Play, ScanText, Share2, PackageOpen, Speaker, Sun, Trash2, Zap } from "lucide-react";
 import { HolidayIcon } from "./HolidayIcon";
 import { Letters } from "./Letters";
 import { say } from "../../services/messages";
 import { controlChromeDownload, openBrowserUrl, openDownload } from "../../platform";
-import { AppIcon, GmailIcon, OriginIcon } from "./AppIcon";
+import { AppIcon, DoneTick, GmailIcon, OriginIcon } from "./AppIcon";
 import { agentOf, AgentPet } from "./AgentMark";
 import { Elapsed } from "./Elapsed";
 import "./StatusHud.css";
@@ -219,7 +219,7 @@ const ChromeDownloadHud: React.FC<{ activity: ChromeDownloadActivity }> = ({ act
     <div className="status-hud live-progress-hud">
       <OriginIcon app={activity.app}>
         {done ? (
-          <CheckCircle2 className="status-hud-icon task-done" strokeWidth={2.2} />
+          <DoneTick blue />
         ) : failed ? (
           <AlertCircle className="status-hud-icon task-failed" strokeWidth={2.2} />
         ) : (
@@ -262,12 +262,12 @@ export const FILE_OP_ICONS = { copy: Copy, move: FolderInput, delete: Trash2, ex
 
 /** Files being copied, moved, extracted... with the progress Windows reports. */
 const FileOpHud: React.FC<{ activity: FileOpActivity }> = ({ activity: { op, others, done } }) => {
-  const Icon = done ? CheckCircle2 : FILE_OP_ICONS[op.kind];
+  const Icon = FILE_OP_ICONS[op.kind];
   const state = done ? "Done" : [op.percent != null ? `${op.percent}%` : null, op.left, others > 0 ? `+${others} more` : null].filter(Boolean).join(" · ");
   return (
     <div className="status-hud live-progress-hud">
       <OriginIcon app={op.app}>
-        <Icon className={`status-hud-icon ${done ? "task-done" : "download"}`} strokeWidth={2.2} />
+        {done ? <DoneTick blue /> : <Icon className="status-hud-icon download" strokeWidth={2.2} />}
       </OriginIcon>
       <div className="status-hud-progress-col">
         <div className="status-hud-progress-top">

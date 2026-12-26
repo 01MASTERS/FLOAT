@@ -321,10 +321,6 @@
   color: var(--agent-text);
 }
 
-.status-hud-icon.task-done {
-  color: #30d158;
-}
-
 .status-hud-icon.task-failed {
   color: #ff453a;
 }

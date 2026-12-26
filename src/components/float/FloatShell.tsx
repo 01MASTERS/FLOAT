@@ -83,6 +83,7 @@ import { shelf } from "./Shelf";
 import { islandPath } from "../../island/shape";
 import { isChristmasTime } from "../../services/messages";
 import { useHello } from "./useHello";
+import { addToFileHistory, clearFileHistory, isDone, loadFileHistory, removeFromFileHistory } from "../../services/fileHistory";
 import { playDemosOnRequest } from "../../services/demo";
 import { SnowCap, Snowfall } from "./Winter";
 import { shouldShowWelcome } from "./Welcome";
@@ -168,7 +169,6 @@ const TIMER_DONE_MS = 10_000;
 const DOWNLOAD_MS = 7000;
 const DOWNLOAD_STARTED_MS = 3500;
 // A progress window that closes this far along finished, rather than was cancelled.
-const FILE_OP_DONE_PERCENT = 95;
 // A call banner stays until the call's notification goes away, at most this long.
 const CALL_MAX_MS = 45_000;
 // A download within this long of a Nearby Share notification came from it.
@@ -249,6 +249,7 @@ const FloatShell: React.FC = () => {
   const [chromeDownloads, setChromeDownloads] = useState<ChromeDownloadItem[]>([]);
   const [fileOps, setFileOps] = useState<FileOp[]>([]);
   const fileOpsRef = useRef<FileOp[]>([]);
+  const [fileHistory, setFileHistory] = useState(loadFileHistory);
   const seenDownloadsRef = useRef<Set<string>>(new Set());
   const [antigravityTasks, setAntigravityTasks] = useState<AntigravityTaskItem[]>([]);
   const [mail, setMail] = useState<MailStatus | null>(null);
@@ -2018,9 +2019,12 @@ const FloatShell: React.FC = () => {
     unlisteners.push(subscribeToDownloadStarted(showStarted));
 
     unlisteners.push(subscribeToFileOps((ops) => {
-      const finished = fileOpsRef.current.find((was) => (was.percent ?? 0) >= FILE_OP_DONE_PERCENT && !ops.some((op) => op.id === was.id));
+      const over = fileOpsRef.current.filter((was) => !ops.some((op) => op.id === was.id));
+      const finished = over.find(isDone);
       fileOpsRef.current = ops;
       setFileOps(ops);
+      // With file alerts just turned off the jobs go on, only unseen.
+      if (over.length > 0 && settingsRef.current.downloadAlerts) setFileHistory(addToFileHistory(over));
       if (finished) {
         show({ kind: "fileOp", id: `file-op-done:${finished.id}`, priority: ActivityPriority.fileOpDone, op: finished, others: 0, done: true }, STATUS_HUD_MS);
       }
@@ -2308,6 +2312,9 @@ const FloatShell: React.FC = () => {
             onClearAllNotifications={handleClearAllNotifications}
             chromeDownloads={chromeDownloads}
             fileOps={fileOps}
+            fileHistory={fileHistory}
+            onDismissFileOp={(id) => setFileHistory(removeFromFileHistory(id))}
+            onClearFileHistory={() => setFileHistory(clearFileHistory())}
             antigravityTasks={antigravityTasks}
             mail={shownMail}
             onClearMail={handleClearMail}

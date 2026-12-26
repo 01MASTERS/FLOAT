@@ -38,3 +38,14 @@
   height: 10px;
   stroke-width: 3;
 }
+
+.done-tick-blue {
+  flex-shrink: 0;
+  color: var(--tint);
+}
+
+/* The disc is the whole badge. */
+.origin-mark .done-tick-blue {
+  width: 14px;
+  height: 14px;
+}

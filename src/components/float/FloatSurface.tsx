@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Bell, Calendar, CircleCheck, CloudSun, House, Inbox, ListChecks, Search, SlidersHorizontal, Timer } from "lucide-react";
 import { MediaSession, MultiSessionState } from "../../platform/media";
 import { AntigravityTaskItem, ChromeDownloadItem, FileOp, getPasteHotkey, getSearchHotkey, MailStatus, NotificationItem, openSettingsWindow } from "../../platform";
+import type { PastFileOp } from "../../services/fileHistory";
 import { HomeView } from "./HomeView";
 import { CalendarView } from "./CalendarView";
 import { TrayView } from "./TrayView";
@@ -30,6 +31,9 @@ interface FloatSurfaceProps {
   onClearAllNotifications?: () => void;
   chromeDownloads?: ChromeDownloadItem[];
   fileOps?: FileOp[];
+  fileHistory?: PastFileOp[];
+  onDismissFileOp?: (id: string) => void;
+  onClearFileHistory?: () => void;
   antigravityTasks?: AntigravityTaskItem[];
   mail?: MailStatus | null;
   onClearMail?: () => void;
@@ -86,6 +90,9 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
   onClearAllNotifications = () => {},
   chromeDownloads = [],
   fileOps = [],
+  fileHistory = [],
+  onDismissFileOp = () => {},
+  onClearFileHistory = () => {},
   antigravityTasks = [],
   mail = null,
   onClearMail = () => {},
@@ -227,6 +234,9 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
             onClearAll={onClearAllNotifications}
             chromeDownloads={chromeDownloads}
             fileOps={fileOps}
+            fileHistory={fileHistory}
+            onDismissFileOp={onDismissFileOp}
+            onClearFileHistory={onClearFileHistory}
             mail={mail}
             onClearMail={onClearMail}
             onDismissMail={onDismissMail}

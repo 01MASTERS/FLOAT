@@ -100,6 +100,15 @@ export const OriginIcon: React.FC<{ app?: string | null; size?: number; children
     <>{children}</>
   );
 
+/** A solid disc with a tick in it: in the colour of the text around it, or
+ *  `blue` for files and downloads that are done. */
+export const DoneTick: React.FC<{ blue?: boolean }> = ({ blue }) => (
+  <svg className={blue ? "done-tick-blue" : undefined} width="15" height="15" viewBox="0 0 15 15" role="img" aria-label="Done">
+    <circle cx="7.5" cy="7.5" r="7" fill="currentColor" />
+    <path d="M4.5 7.8l2.1 2.1 4-4.3" fill="none" stroke={blue ? "#fff" : "#000"} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
 function fallbackColor(name = ""): string {
   let hash = 0;
   for (const ch of name) hash = (hash * 31 + ch.charCodeAt(0)) | 0;

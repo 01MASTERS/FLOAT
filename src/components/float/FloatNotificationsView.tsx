@@ -13,8 +13,9 @@ import {
   openNotificationApp,
   replyToNotification,
 } from "../../platform";
+import { isDone, PastFileOp, pastTitle } from "../../services/fileHistory";
 import { loadSettings, subscribeToSettings } from "../../services/settings";
-import { AppIcon, GmailIcon, OriginIcon } from "./AppIcon";
+import { AppIcon, DoneTick, GmailIcon, OriginIcon } from "./AppIcon";
 import { FILE_OP_ICONS } from "./StatusHud";
 import "./FloatNotificationsView.css";
 
@@ -25,6 +26,10 @@ interface FloatNotificationsViewProps {
   chromeDownloads?: ChromeDownloadItem[];
   /** Files being copied, moved, extracted... right now. */
   fileOps?: FileOp[];
+  /** The ones that are over, newest first. */
+  fileHistory?: PastFileOp[];
+  onDismissFileOp: (id: string) => void;
+  onClearFileHistory: () => void;
   mail?: MailStatus | null;
   onClearMail: () => void;
   onDismissMail: (id: string) => void;
@@ -241,7 +246,7 @@ const MailRow: React.FC<Placed & { msg: MailMessage; exit: RowExit; onDismiss: (
   </motion.div>
 );
 
-const EMPTY: Record<ActivityTab, string> = { notifs: "No notifications", gmail: "No new mail", files: "No downloads or file jobs in progress" };
+const EMPTY: Record<ActivityTab, string> = { notifs: "No notifications", gmail: "No new mail", files: "No downloads or file jobs yet" };
 
 /** What needs a look: Windows and browser notifications, unread Gmail, and
  *  downloads, on a tab each or in one list (Settings › Notifications). */
@@ -251,6 +256,9 @@ export const FloatNotificationsView: React.FC<FloatNotificationsViewProps> = ({
   onClearAll,
   chromeDownloads = [],
   fileOps = [],
+  fileHistory = [],
+  onDismissFileOp,
+  onClearFileHistory,
   mail = null,
   onClearMail,
   onDismissMail,
@@ -267,6 +275,8 @@ export const FloatNotificationsView: React.FC<FloatNotificationsViewProps> = ({
       ? "files"
       : notifications.length === 0 && mailCount > 0
       ? "gmail"
+      : notifications.length === 0 && fileHistory.length > 0
+      ? "files"
       : "notifs"
   );
   const [clearing, setClearing] = useState(false);
@@ -277,10 +287,12 @@ export const FloatNotificationsView: React.FC<FloatNotificationsViewProps> = ({
   const notifs = shows("notifs") ? notifications : [];
   const downloads = shows("files") ? chromeDownloads : [];
   const jobs = shows("files") ? fileOps : [];
+  const past = shows("files") ? fileHistory : [];
   // What is moving first, then the newest of the rest.
   const timed = [
     ...notifs.map((item) => ({ at: item.timestamp, item })),
     ...mails.map((msg) => ({ at: msg.receivedMs, msg })),
+    ...past.map((job) => ({ at: job.at, job })),
   ];
   if (single) timed.sort((a, b) => b.at - a.at);
   // An open reply box pushes the rows below it down as well.
@@ -326,6 +338,7 @@ export const FloatNotificationsView: React.FC<FloatNotificationsViewProps> = ({
               requestAnimationFrame(() => {
                 if (notifs.length > 0) onClearAll();
                 if (mails.length > 0) onClearMail();
+                if (past.length > 0) onClearFileHistory();
               });
             }}
             title={mails.length > 0 ? "Mail is only hidden here. It stays unread in Gmail." : undefined}
@@ -376,6 +389,14 @@ export const FloatNotificationsView: React.FC<FloatNotificationsViewProps> = ({
                   msg={entry.msg}
                   exit={rowExit(i, clearing)}
                   onDismiss={() => onDismissMail(entry.msg.id)}
+                />
+              ) : "job" in entry ? (
+                <PastJobRow
+                  key={`h${entry.job.id}`}
+                  place={placeOf(i)}
+                  job={entry.job}
+                  exit={rowExit(i, clearing)}
+                  onDismiss={() => onDismissFileOp(entry.job.id)}
                 />
               ) : (
                 <NotificationRow
@@ -429,8 +450,48 @@ const FileJobRow: React.FC<Placed & { op: FileOp }> = ({ place, op }) => {
   );
 };
 
+const DoneLine: React.FC = () => (
+  <span className="notif-done">
+    <DoneTick blue />
+    Done
+  </span>
+);
+
+/** A job that is over. It can't be opened: Windows only names its folders. */
+const PastJobRow: React.FC<Placed & { job: PastFileOp; exit: RowExit; onDismiss: () => void }> = ({ place, job: { op, at }, exit, onDismiss }) => {
+  const Icon = FILE_OP_ICONS[op.kind];
+  const title = pastTitle(op);
+  // Cancelled, or too quick to be seen finishing: there is no telling which.
+  const state = op.percent !== null ? `Last seen at ${op.percent}%` : "Ended";
+  return (
+    <motion.div
+      layout="position"
+      layoutDependency={place}
+      {...listMotion}
+      exit={exit}
+      transition={{ duration: 0.22, ease: listEase }}
+      className="notif-row"
+    >
+      <OriginIcon app={op.app} size={28}>
+        <span className="notif-badge-icon download">
+          <Icon size={14} strokeWidth={2.2} />
+        </span>
+      </OriginIcon>
+      <div className="notif-text">
+        <div className="notif-top">
+          <span className="notif-title" title={title}>{title}</span>
+          <span className="notif-meta">{relativeTime(at)}</span>
+        </div>
+        {isDone(op) ? <DoneLine /> : <span className="notif-body">{state}</span>}
+      </div>
+      <DismissButton label={`Clear "${title}"`} title="Clear" onDismiss={onDismiss} />
+    </motion.div>
+  );
+};
+
 const DownloadRow: React.FC<Placed & { dl: ChromeDownloadItem }> = ({ place, dl }) => {
   const paused = dl.state === "paused";
+  const complete = dl.state === "complete";
   const pct = dl.total > 0 ? Math.min(100, Math.round((dl.received / dl.total) * 100)) : 0;
   const meta = [paused ? "Paused" : null, dl.total > 0 ? `${pct}%` : null, formatRate(dl.speedBps), formatEta(dl.etaSec)]
     .filter(Boolean)
@@ -467,13 +528,17 @@ const DownloadRow: React.FC<Placed & { dl: ChromeDownloadItem }> = ({ place, dl 
       <div className="notif-text">
         <div className="notif-top">
           <span className="notif-title">{dl.name}</span>
-          <span className="notif-meta">{meta || "Downloading"}</span>
+          {!complete && <span className="notif-meta">{meta || "Downloading"}</span>}
         </div>
-        <div className="notif-progress-track">
-          <span className={`notif-progress-fill download ${paused ? "paused" : ""}`} style={{ width: `${Math.max(4, pct)}%` }} />
-        </div>
+        {complete ? (
+          <DoneLine />
+        ) : (
+          <div className="notif-progress-track">
+            <span className={`notif-progress-fill download ${paused ? "paused" : ""}`} style={{ width: `${Math.max(4, pct)}%` }} />
+          </div>
+        )}
       </div>
-      {dl.state === "complete" ? (
+      {complete ? (
         dl.path && button("Show in folder", <FolderOpen size={11} />, () => openDownload(dl.path, true))
       ) : (
         <>
