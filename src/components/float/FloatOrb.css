@@ -298,36 +298,10 @@
   .orb-notification-dot {
     transition: none !important;
   }
-  .orb-focus-dot {
-    transition: none !important;
-  }
   .orb-preview-content {
     animation: none !important;
     transition: none !important;
   }
-}
-
-/* Focus / DND Presence Indicator */
-.orb-focus-slot {
-  position: absolute;
-  bottom: calc(var(--float-orb-size, 48px) * 0.2);
-  left: calc(var(--float-orb-size, 48px) * 0.2);
-  width: 6px;
-  height: 6px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
-  z-index: 2;
-}
-
-.orb-focus-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #a855f7;
-  box-shadow: 0 0 6px rgba(168, 85, 247, 0.5);
-  will-change: transform, opacity;
 }
 
 .orb-equalizer-bars {

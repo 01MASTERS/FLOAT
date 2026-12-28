@@ -24,7 +24,6 @@ mod diag;
 mod downloads;
 mod explorer;
 mod fileops;
-mod focus;
 mod hotkeys;
 mod lyrics;
 mod media;
@@ -45,6 +44,7 @@ mod tray;
 mod updater;
 mod visualizer;
 mod volume;
+mod walread;
 mod weather;
 mod window;
 
@@ -76,6 +76,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             window::set_hit_regions,
             memory::set_low_memory,
+            memory::memory_use,
             window::set_hide_in_fullscreen,
             window::set_auto_hide_trigger,
             window::reset_window_position,
@@ -184,7 +185,6 @@ pub fn run() {
             bridge::dismiss_antigravity_task,
             bridge::demo_task,
             bridge::save_companion_files,
-            focus::get_focus_presence,
             notifications::notification_access,
             notifications::remove_notification,
             notifications::clear_all_notifications,
@@ -204,6 +204,7 @@ pub fn run() {
             if let Err(e) = window::init(app) {
                 crate::elog!("Failed to init window: {}", e);
             }
+            memory::init(app);
             if let Err(e) = tray::init(app) {
                 crate::elog!("Failed to init tray: {}", e);
             }

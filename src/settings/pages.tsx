@@ -3,6 +3,7 @@ import {
   Activity,
   Bell,
   CalendarDays,
+  ChartArea,
   ClipboardList,
   Compass,
   Hand,
@@ -65,11 +66,13 @@ import {
 import { DemoKind, requestDemo } from "../services/demo";
 import { saveUpdateCheck } from "../services/updates";
 import type { MessageFrequency } from "../services/hello";
+import type { MediaScope } from "../services/mediaKind";
 import { snippetList, useSnippets } from "../activities/snippetsStore";
 import { isAppointment } from "../components/float/Widgets";
 import { GmailIcon } from "../components/float/AppIcon";
 import { AgentIcon, AgentId, agentOf, AgentPet } from "../components/float/AgentMark";
 import { Elapsed } from "../components/float/Elapsed";
+import { MemoryGraph } from "./MemoryGraph";
 import { Field, Group, Popup, Row, Segmented, Slider, Switch } from "./controls";
 
 type Icon = React.ComponentType<{ size?: number; strokeWidth?: number; color?: string }>;
@@ -220,6 +223,12 @@ const YourData: React.FC = () => {
   );
 };
 
+const MEDIA_NOTE: Record<MediaScope, string> = {
+  all: "Anything with sound that you open",
+  long: "Not Instagram, TikTok, X and the like, nor YouTube Shorts",
+  music: "Spotify, YouTube Music and the like, and players on this PC",
+};
+
 const IslandPage: React.FC = () => {
   const [s, update] = useSettings();
   return (
@@ -258,6 +267,16 @@ const IslandPage: React.FC = () => {
             <Slider label="Orb size" min={44} max={56} value={s.orbSize} onChange={(orbSize) => update({ orbSize })} left="S" right="L" />
           </Row>
         )}
+      </Group>
+      <Group title="Media" foot="Previews that play under the pointer, muted videos and closed tabs never show. A web video you leave paused goes away after 10 minutes; music stays until you close it.">
+        <Row id="media-scope" label="Show on the island" desc={MEDIA_NOTE[s.mediaScope]}>
+          <Popup
+            label="Show on the island"
+            value={s.mediaScope}
+            options={[["all", "Everything, reels and shorts too"], ["long", "Music, videos and live streams"], ["music", "Only music"]] as const}
+            onChange={(mediaScope) => update({ mediaScope })}
+          />
+        </Row>
       </Group>
       <Group title="Motion">
         <Row id="animation" label="Animation" desc="How lively the island's springs feel">
@@ -301,8 +320,14 @@ const AppearancePage: React.FC = () => {
         </Row>
       </Group>
       <Group title="Personality">
-        <Row id="christmas" label="Christmas snow" desc="Soft snow on the island and a few small trees, from December 15 to January 1">
+        <Row id="christmas" label="Christmas snow" desc="Soft snow on the island and a few small trees, from December 15 until New Year">
           <Switch label="Christmas snow" on={s.christmasTheme} onChange={(christmasTheme) => update({ christmasTheme })} />
+        </Row>
+        <Row id="newyear" label="New Year fireworks" desc="Rockets over the city on Home, fairy lights and a countdown, from December 31 to January 3">
+          <button type="button" className="sw-btn" onClick={() => requestDemo("newYear")}>
+            Show now
+          </button>
+          <Switch label="New Year fireworks" on={s.newYearTheme} onChange={(newYearTheme) => update({ newYearTheme })} />
         </Row>
         <Row id="messages" label="Friendly messages" desc={MESSAGE_NOTE[s.messageFrequency]}>
           {s.messageFrequency !== "off" && (
@@ -1100,6 +1125,15 @@ const LiveStatusPage: React.FC = () => {
   );
 };
 
+const PerformancePage: React.FC = () => (
+  <>
+    <MemoryGraph />
+    <div className="sw-group-foot">
+      Everything FLOAT runs, counted as Task Manager does. This window adds to it while it's open, and so does the island's panel. Measured twice a minute, kept for a day in memory only, and it starts again when FLOAT does.
+    </div>
+  </>
+);
+
 const AboutPage: React.FC = () => {
   const [version, setVersion] = useState("");
   const [copied, setCopied] = useState<"idle" | "ok" | "error">("idle");
@@ -1181,8 +1215,8 @@ export const SECTIONS: Section[][] = [
     { id: "general", title: "General", blurb: "Your name, startup, your data and backups.", Icon: Settings2, tile: ["#9a9aa1", "#6e6e75"], Page: GeneralPage, rows: [["name", "Your name", "user hello greeting call me"], ["autostart", "Open at login", "startup boot launch"], ["fullscreen", "Hide in full screen", "games"], ["downloads", "Downloads and file progress", "nearby share copy move extract zip"], ["export", "Back up everything", "export backup save data"], ["import", "Restore from a backup", "import restore"], ["backups", "Daily backups", "backup folder"], ["reset", "Reset all settings", "defaults"]] },
     { id: "setup", title: "Setup Guide", blurb: "Permissions, the browser extension and your AI agents.", Icon: Compass, tile: ["#30d158", "#1f9d45"], Page: SetupGuidePage, rows: [["setup-win-notifs", "Windows permissions"], ["setup-ext-files", "Get the Chrome extension", "companion install download"], ["setup-ext-status", "Chrome extension link", "connected"], ["setup-gmail-status", "Gmail", "unread mail"], ["setup-agy-status", "Antigravity tasks", "ai agent"], ["setup-claude-status", "Claude Code tasks", "ai agent"], ["setup-build-cmd", "Your own builds", "script progress"], ["setup-cal", "Calendar setup"], ["setup-wx", "Weather setup"]] },
     { id: "status", title: "Live Status", blurb: "What each live feature is doing right now.", Icon: Activity, tile: ["#ff9f0a", "#ff6b00"], Page: LiveStatusPage, rows: [["try-agents", "Try agents and builds", "sample demo test mock preview"], ["try-files", "Try downloads and files", "sample demo test mock preview zip copy move"], ["live-claude", "Claude Code status", "ai agent running build"], ["live-agy", "Antigravity status", "ai agent running build"], ["live-builds", "Your own builds status"], ["live-ext", "Extension status", "chrome linked"], ["live-media", "Media tabs"], ["live-downloads", "Downloads status"], ["live-mail", "Gmail status"], ["live-notifs", "Notifications status"]] },
-    { id: "island", title: "Island", blurb: "Its shape, size and motion.", Icon: IslandGlyph, tile: ["#3a3a3c", "#000000"], Page: IslandPage, rows: [["shape", "Shape", "notch pill"], ["idle", "When idle", "orb"], ["autohide", "Auto-hide pill", "hide top center reveal always visible"], ["clock", "Show the time", "clock date"], ["seconds", "Show seconds", "clock time"], ["width", "Activity width", "size"], ["orb", "Orb size"], ["animation", "Animation", "spring motion"]] },
-    { id: "appearance", title: "Appearance", blurb: "Black, glass, music waves and a bit of fun.", Icon: Palette, tile: ["#5e9bff", "#2a5cff"], Page: AppearancePage, rows: [["style", "Style", "glass black auto"], ["tint", "Glass tint", "transparency"], ["waves", "Music waves", "visualizer glow"], ["christmas", "Christmas snow", "holiday tree winter festive theme"], ["messages", "Friendly messages", "hello greeting startup fun frequency how often reminders"]] },
+    { id: "island", title: "Island", blurb: "Its shape, size and motion.", Icon: IslandGlyph, tile: ["#3a3a3c", "#000000"], Page: IslandPage, rows: [["shape", "Shape", "notch pill"], ["idle", "When idle", "orb"], ["autohide", "Auto-hide pill", "hide top center reveal always visible"], ["clock", "Show the time", "clock date"], ["seconds", "Show seconds", "clock time"], ["width", "Activity width", "size"], ["orb", "Orb size"], ["media-scope", "Which media to show", "youtube shorts reels instagram video live stream music spotify player"], ["animation", "Animation", "spring motion"]] },
+    { id: "appearance", title: "Appearance", blurb: "Black, glass, music waves and a bit of fun.", Icon: Palette, tile: ["#5e9bff", "#2a5cff"], Page: AppearancePage, rows: [["style", "Style", "glass black auto"], ["tint", "Glass tint", "transparency"], ["waves", "Music waves", "visualizer glow"], ["christmas", "Christmas snow", "holiday tree winter festive theme"], ["newyear", "New Year fireworks", "holiday party 2027 countdown festive theme"], ["messages", "Friendly messages", "hello greeting startup fun frequency how often reminders"]] },
   ],
   [
     { id: "mouse", title: "Mouse & Touch", blurb: "Hover, scroll, click and touch.", Icon: MousePointer2, tile: ["#4fb3ff", "#0a84ff"], Page: MousePage, rows: [["hover", "Open on hover"], ["delay", "Hover delay"], ["scroll", "Scroll for volume"], ["skip", "Swipe sideways to skip", "track"], ["middle", "Middle-click to play or pause"]] },
@@ -1195,6 +1229,7 @@ export const SECTIONS: Section[][] = [
   ],
   [
     { id: "privacy", title: "Privacy", blurb: "What stays on your PC, and what doesn't.", Icon: Hand, tile: ["#5ea9ff", "#1f6fff"], Page: PrivacyPage, rows: [["p-weather", "Weather privacy"], ["p-lyrics", "Synced lyrics"], ["p-updates", "Update check"], ["p-calendar", "Calendar privacy"]] },
+    { id: "performance", title: "Performance", blurb: "How light FLOAT is on your PC.", Icon: ChartArea, tile: ["#5ad1c8", "#1fa39a"], Page: PerformancePage, rows: [["memory", "Memory use", "ram graph chart usage stats megabytes resource"]] },
     { id: "updates", title: "Updates", blurb: "New versions of FLOAT.", Icon: RefreshCw, tile: ["#8e8e93", "#5f5f66"], Page: UpdatesPage, rows: [["u-now", "Check for updates", "version"], ["u-auto", "Check automatically"]] },
     { id: "about", title: "About", blurb: "Version, source and feedback.", Icon: Info, tile: ["#5ea9ff", "#1f6fff"], Page: AboutPage, rows: [["a-whatsnew", "What's new", "release notes"], ["a-source", "Source code", "github"], ["a-feedback", "Feedback", "bug report"], ["a-diagnostics", "Copy diagnostics", "troubleshooting log error report"], ["a-log", "Log file", "errors crash"]] },
   ],

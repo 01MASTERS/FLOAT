@@ -46,6 +46,9 @@ pub struct MediaSession {
     pub origin: String,
     #[serde(rename = "tabId")]
     pub tab_id: Option<i64>,
+    /// Which linked browser the tab is in.
+    #[serde(skip)]
+    pub client: String,
     #[serde(rename = "canMute")]
     pub can_mute: bool,
     #[serde(rename = "liveEdge")]
@@ -81,6 +84,8 @@ pub struct MediaStateManager {
     pub selected_id: Arc<Mutex<Option<String>>>,
     pub sessions: Arc<Mutex<HashMap<String, MediaSession>>>,
     pub ext_sessions: Arc<Mutex<HashMap<String, MediaSession>>>,
+    /// Titles the extension says are over, by browser: a hover preview, a video you left.
+    pub ext_left: Arc<Mutex<HashMap<String, Vec<String>>>>,
 }
 
 fn norm_title(s: &Option<String>) -> String {
@@ -141,6 +146,7 @@ fn fetch_web_art(url: &str) -> bool {
 fn merge_sessions(
     gsmtc: &HashMap<String, MediaSession>,
     ext: &HashMap<String, MediaSession>,
+    ext_left: &HashMap<String, Vec<String>>,
     ext_active: bool,
 ) -> Vec<MediaSession> {
     let ext_list: Vec<MediaSession> = if ext_active {
@@ -156,11 +162,13 @@ fn merge_sessions(
     merged.extend(ext_list);
 
     for sess in gsmtc.values() {
-        if has_ext_media && is_browser_source(&sess.source) {
+        if ext_active && is_browser_source(&sess.source) {
             let t = norm_title(&sess.title);
+            let names = |et: &String| !et.is_empty() && (et == &t || et.contains(&t) || t.contains(et.as_str()));
             // Suppress duplicate browser GSMTC entries when the extension already
-            // reports that tab (or when GSMTC holds an empty placeholder).
-            if t.is_empty() || ext_titles.iter().any(|et| !et.is_empty() && (et == &t || et.contains(&t) || t.contains(et))) {
+            // reports that tab (or when GSMTC holds an empty placeholder), and
+            // those it knows to be over.
+            if t.is_empty() && has_ext_media || !t.is_empty() && (ext_titles.iter().any(names) || ext_left.values().flatten().any(|l| names(&l.trim().to_lowercase()))) {
                 continue;
             }
         }
@@ -184,7 +192,7 @@ async fn emit_merged_state(app: &AppHandle, state: &MediaStateManager) {
     let ext_active = crate::bridge::extension_recently_active(app);
     let gsmtc = state.sessions.lock().await;
     let ext = state.ext_sessions.lock().await;
-    let sessions = merge_sessions(&gsmtc, &ext, ext_active);
+    let sessions = merge_sessions(&gsmtc, &ext, &*state.ext_left.lock().await, ext_active);
     drop(gsmtc);
     drop(ext);
 
@@ -199,11 +207,13 @@ async fn emit_merged_state(app: &AppHandle, state: &MediaStateManager) {
 }
 
 /// Called by the loopback bridge when the Chrome companion extension posts tab snapshots.
-pub fn ingest_extension_sessions(app: &AppHandle, incoming: Vec<crate::bridge::ExtMediaSession>) {
+/// Each browser (`client`) only speaks for its own tabs.
+pub fn ingest_extension_sessions(app: &AppHandle, client: String, incoming: Vec<crate::bridge::ExtMediaSession>, left: Vec<String>) {
     let Some(state) = app.try_state::<MediaStateManager>() else {
         return;
     };
     let state_sessions = state.ext_sessions.clone();
+    let state_left = state.ext_left.clone();
     let active_id = state.active_id.clone();
     let selected_id = state.selected_id.clone();
     let gsmtc_sessions = state.sessions.clone();
@@ -215,13 +225,14 @@ pub fn ingest_extension_sessions(app: &AppHandle, incoming: Vec<crate::bridge::E
             .unwrap_or_default()
             .as_secs();
 
-        let mut next_map = HashMap::new();
+        let mut next_map: HashMap<String, MediaSession> =
+            state_sessions.lock().await.iter().filter(|(_, s)| s.client != client).map(|(id, s)| (id.clone(), s.clone())).collect();
         let mut pos_updates = Vec::new();
         for item in incoming {
             if !item.has_media {
                 continue;
             }
-            let id = format!("ext:tab_{}", item.tab_id);
+            let id = format!("ext:{client}:{}", item.tab_id);
             let title = if item.title.trim().is_empty() { None } else { Some(item.title.clone()) };
             let artist = if item.artist.trim().is_empty() { None } else { Some(item.artist.clone()) };
             let dur = if item.is_live { Some(0.0) } else { item.duration };
@@ -254,6 +265,7 @@ pub fn ingest_extension_sessions(app: &AppHandle, incoming: Vec<crate::bridge::E
                 platform: item.platform.or_else(|| Some("web".to_string())),
                 origin: "extension".to_string(),
                 tab_id: Some(item.tab_id),
+                client: client.clone(),
                 can_mute: item.can_mute,
                 live_edge: item.live_edge,
                 timeline_start_ticks: 0,
@@ -269,7 +281,12 @@ pub fn ingest_extension_sessions(app: &AppHandle, incoming: Vec<crate::bridge::E
             next_map.insert(id, sess);
         }
 
-        let mut meta_changed = false;
+        let (left, mut meta_changed) = {
+            let mut all = state_left.lock().await;
+            let before = all.insert(client, left.clone()).unwrap_or_default();
+            all.retain(|_, titles| !titles.is_empty());
+            (all.clone(), before != left)
+        };
         {
             let mut ext = state_sessions.lock().await;
             if ext.len() != next_map.len() {
@@ -326,7 +343,7 @@ pub fn ingest_extension_sessions(app: &AppHandle, incoming: Vec<crate::bridge::E
         if meta_changed {
             // Ensure selected_id points at a living session.
             let gsmtc = gsmtc_sessions.lock().await;
-            let merged = merge_sessions(&gsmtc, &next_map, true);
+            let merged = merge_sessions(&gsmtc, &next_map, &left, true);
             drop(gsmtc);
 
             let mut sel = selected_id.lock().await;
@@ -355,19 +372,27 @@ pub fn init(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let active_id = Arc::new(Mutex::new(None::<String>));
     let selected_id = Arc::new(Mutex::new(None::<String>));
     let sessions = Arc::new(Mutex::new(HashMap::<String, MediaSession>::new()));
-    let ext_sessions = Arc::new(Mutex::new(HashMap::<String, MediaSession>::new()));
-    let gsmtc_map = Arc::new(Mutex::new(HashMap::<String, usize>::new()));
     
     app.manage(MediaStateManager {
         active_id: active_id.clone(),
         selected_id: selected_id.clone(),
         sessions: sessions.clone(),
-        ext_sessions: ext_sessions.clone(),
+        ext_sessions: Default::default(),
+        ext_left: Default::default(),
     });
-    
+
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = run_media_listener(app_handle, active_id, selected_id, sessions, ext_sessions, gsmtc_map).await {
-            crate::elog!("[MEDIA ERROR] Listener crashed: {}", e);
+        // It ends when a player goes away at a bad moment, and what it showed
+        // last would stay on the island for good.
+        loop {
+            if let Err(e) = run_media_listener(app_handle.clone(), active_id.clone(), selected_id.clone(), sessions.clone()).await {
+                crate::elog!("[MEDIA] listening again: {e}");
+            }
+            sessions.lock().await.clear();
+            if let Some(state) = app_handle.try_state::<MediaStateManager>() {
+                emit_merged_state(&app_handle, &state).await;
+            }
+            tokio::time::sleep(LISTEN_AGAIN).await;
         }
     });
 
@@ -380,7 +405,8 @@ pub fn init(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         active_id: Arc::new(Mutex::new(None::<String>)),
         selected_id: Arc::new(Mutex::new(None::<String>)),
         sessions: Arc::new(Mutex::new(HashMap::<String, MediaSession>::new())),
-        ext_sessions: Arc::new(Mutex::new(HashMap::<String, MediaSession>::new())),
+        ext_sessions: Default::default(),
+        ext_left: Default::default(),
     });
     Ok(())
 }
@@ -416,7 +442,7 @@ pub async fn get_multi_session_state(
     let active_id = state.active_id.lock().await.clone();
     let selected_id = state.selected_id.lock().await.clone();
 
-    let sessions_vec = merge_sessions(&sessions_map, &ext_map, ext_active);
+    let sessions_vec = merge_sessions(&sessions_map, &ext_map, &*state.ext_left.lock().await, ext_active);
 
     Ok(MultiSessionState {
         sessions: sessions_vec,
@@ -442,9 +468,10 @@ pub async fn select_media_session(
 const LIVE_DURATION_THRESHOLD_SECS: f64 = 86_400.0 * 7.0;
 
 /// Browsers report a stream without an end. Desktop players that leave the
-/// length out just don't say, so for them it means nothing.
+/// length out just don't say, so for them it means nothing, and nor does a
+/// length that hasn't been told yet: every video starts like that.
 fn looks_live(session: &MediaSession) -> bool {
-    let endless = session.duration.is_none_or(|d| d <= 0.0 || d > LIVE_DURATION_THRESHOLD_SECS);
+    let endless = session.duration.is_some_and(|d| d <= 0.0 || d > LIVE_DURATION_THRESHOLD_SECS);
     session.has_media && endless && is_browser_source(&session.source)
 }
 
@@ -465,7 +492,9 @@ fn apply_model(session: &mut MediaSession, model: &gsmtc::SessionModel) -> (bool
         }
     }
 
-    if let Some(timeline) = &model.timeline {
+    // Before the player has said anything, Windows hands out one without an end.
+    let told = |t: &&gsmtc::TimelineModel| t.end > t.start || t.last_updated_at_ms > 0;
+    if let Some(timeline) = model.timeline.as_ref().filter(told) {
         let start_ticks = timeline.start;
         let dur_ticks = (timeline.end - start_ticks).max(0);
         let pos_ticks = (timeline.position - start_ticks).max(0);
@@ -540,46 +569,49 @@ async fn run_media_listener(
     active_session_id: Arc<Mutex<Option<String>>>,
     selected_session_id: Arc<Mutex<Option<String>>>,
     session_states: Arc<Mutex<HashMap<String, MediaSession>>>,
-    ext_session_states: Arc<Mutex<HashMap<String, MediaSession>>>,
-    gsmtc_id_map: Arc<Mutex<HashMap<String, usize>>>,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), String> {
     use gsmtc::{ManagerEvent, SessionManager, SessionUpdateEvent};
 
-    let mut rx = SessionManager::create().await?;
+    let gsmtc_id_map = Mutex::new(HashMap::<String, usize>::new());
+    let mut rx = SessionManager::create().await.map_err(|e| e.to_string())?;
+    let mut out_of_step = 0;
 
     let emit_multi_state = {
         let app = app_handle.clone();
-        let states_ref = session_states.clone();
-        let ext_ref = ext_session_states.clone();
-        let active_ref = active_session_id.clone();
-        let selected_ref = selected_session_id.clone();
         move || {
-            let app_c = app.clone();
-            let states_c = states_ref.clone();
-            let ext_c = ext_ref.clone();
-            let active_c = active_ref.clone();
-            let selected_c = selected_ref.clone();
+            let app = app.clone();
             tokio::spawn(async move {
-                let ext_active = crate::bridge::extension_recently_active(&app_c);
-                let map = states_c.lock().await;
-                let ext = ext_c.lock().await;
-                let sessions = merge_sessions(&map, &ext, ext_active);
-                drop(map);
-                drop(ext);
-                let active = active_c.lock().await.clone();
-                let selected = selected_c.lock().await.clone();
-
-                let payload = MultiSessionState {
-                    sessions,
-                    active_session_id: active,
-                    selected_session_id: selected,
-                };
-                let _ = app_c.emit("multi-session-changed", payload);
+                if let Some(state) = app.try_state::<MediaStateManager>() {
+                    emit_merged_state(&app, &state).await;
+                }
             });
         }
     };
 
-    while let Some(event) = rx.recv().await {
+    loop {
+        let event = match tokio::time::timeout(CHECK_EVERY, rx.recv()).await {
+            Ok(Some(event)) => event,
+            Ok(None) => return Err("the listener stopped".into()),
+            // Quiet: see whether Windows still agrees.
+            Err(_) => {
+                let shown: Vec<MediaSession> = session_states.lock().await.values().filter(|s| s.has_media).cloned().collect();
+                if shown.is_empty() {
+                    continue;
+                }
+                let Some(real) = playing_now().await else { continue };
+                let (gone, changed) = compare(&shown, &real);
+                if !gone.is_empty() {
+                    session_states.lock().await.retain(|id, _| !gone.contains(id));
+                    emit_multi_state();
+                }
+                // Once can be an event on its way; twice is a session it lost track of.
+                out_of_step = if changed { out_of_step + 1 } else { 0 };
+                if out_of_step >= 2 {
+                    return Err("out of step with Windows".into());
+                }
+                continue;
+            }
+        };
         match event {
             ManagerEvent::CurrentSessionChanged { session_id } => {
                 let gsmtc_map = gsmtc_id_map.lock().await;
@@ -620,33 +652,30 @@ async fn run_media_listener(
                 let app = app_handle.clone();
                 let emit_fn = emit_multi_state.clone();
 
-                tauri::async_runtime::spawn(async move {
-                    let mut local_session = MediaSession::default();
-                    local_session.id = str_id_clone.clone();
-                    local_session.source = Some(source_name.clone());
-                    local_session.origin = "gsmtc".to_string();
-                    local_session.platform = Some(
-                        if source_name.to_lowercase().contains("spotify") {
-                            "spotify"
-                        } else if source_name.to_lowercase().contains("chrome") || source_name.to_lowercase().contains("edge") {
-                            "web"
-                        } else {
-                            "native"
-                        }
-                        .to_string(),
-                    );
-                    local_session.can_play_pause = true;
-                    local_session.can_go_next = true;
-                    local_session.can_go_prev = true;
-                    local_session.can_mute = true;
-
-                    // Immediately register initial session placeholder so it exists in multi-session state
-                    {
-                        let mut states = states_ref.lock().await;
-                        states.insert(str_id_clone.clone(), local_session.clone());
+                let mut local_session = MediaSession::default();
+                local_session.id = str_id_clone.clone();
+                local_session.source = Some(source_name.clone());
+                local_session.origin = "gsmtc".to_string();
+                local_session.platform = Some(
+                    if source_name.to_lowercase().contains("spotify") {
+                        "spotify"
+                    } else if source_name.to_lowercase().contains("chrome") || source_name.to_lowercase().contains("edge") {
+                        "web"
+                    } else {
+                        "native"
                     }
-                    emit_fn();
+                    .to_string(),
+                );
+                local_session.can_play_pause = true;
+                local_session.can_go_next = true;
+                local_session.can_go_prev = true;
+                local_session.can_mute = true;
+                // Here and not in the task below, which may only get to run
+                // after the session is gone again and would bring it back.
+                session_states.lock().await.insert(str_id.clone(), local_session.clone());
+                emit_multi_state();
 
+                tauri::async_runtime::spawn(async move {
                     while let Some(update) = rx.recv().await {
                         let (state_changed, position_changed) = match update {
                             SessionUpdateEvent::Model(model) => {
@@ -683,7 +712,9 @@ async fn run_media_listener(
 
                             {
                                 let mut states = states_ref.lock().await;
-                                states.insert(str_id_clone.clone(), local_session.clone());
+                                // Closed, with updates still on their way.
+                                let Some(shown) = states.get_mut(&str_id_clone) else { return };
+                                *shown = local_session.clone();
                             }
 
                             if state_changed {
@@ -739,7 +770,46 @@ async fn run_media_listener(
             }
         }
     }
-    Ok(())
+}
+
+/// How long to leave the listener before starting it again.
+const LISTEN_AGAIN: std::time::Duration = std::time::Duration::from_secs(1);
+/// How long without news before asking Windows what is really playing.
+const CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// Every media session Windows has: (its app, whether it plays, its title).
+#[cfg(target_os = "windows")]
+async fn playing_now() -> Option<Vec<(String, bool, String)>> {
+    use windows::Media::Control::{GlobalSystemMediaTransportControlsSessionManager as Manager, GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status};
+    let manager = Manager::RequestAsync().ok()?.await.ok()?;
+    let sessions: Vec<_> = manager.GetSessions().ok()?.into_iter().collect();
+    let mut real = Vec::new();
+    for session in sessions {
+        let Ok(source) = session.SourceAppUserModelId() else { continue };
+        let playing = session.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).is_ok_and(|s| s == Status::Playing);
+        let title = match session.TryGetMediaPropertiesAsync() {
+            Ok(op) => op.await.and_then(|p| p.Title()).map(|t| t.to_string()).unwrap_or_default(),
+            Err(_) => String::new(),
+        };
+        real.push((source.to_string(), playing, title));
+    }
+    Some(real)
+}
+
+/// The sessions on show that are gone, and whether another one is no longer
+/// what is shown of it.
+fn compare(shown: &[MediaSession], real: &[(String, bool, String)]) -> (Vec<String>, bool) {
+    let mut gone = Vec::new();
+    let mut changed = false;
+    for s in shown {
+        let mut same_app = real.iter().filter(|(source, ..)| Some(source) == s.source.as_ref()).peekable();
+        if same_app.peek().is_none() {
+            gone.push(s.id.clone());
+        } else if !same_app.any(|(_, playing, title)| *playing == s.is_playing && (title.is_empty() || Some(title) == s.title.as_ref())) {
+            changed = true;
+        }
+    }
+    (gone, changed)
 }
 
 /// Find the live GSMTC session that corresponds to one of our session ids.
@@ -815,13 +885,13 @@ async fn resolve_target_session(
 }
 
 #[cfg(target_os = "windows")]
-async fn resolve_ext_tab_id(target_id: Option<&str>, state: &MediaStateManager) -> Option<i64> {
+async fn resolve_ext_tab(target_id: Option<&str>, state: &MediaStateManager) -> Option<(i64, Option<String>)> {
     let tid = match target_id {
         Some(id) => id.to_string(),
         None => state.selected_id.lock().await.clone()?,
     };
     let ext = state.ext_sessions.lock().await;
-    ext.get(&tid).and_then(|s| s.tab_id)
+    ext.get(&tid).and_then(|s| Some((s.tab_id?, Some(s.client.clone()))))
 }
 
 /// Whether the program at `exe` belongs to the app that owns a media session.
@@ -880,8 +950,8 @@ pub async fn media_play_pause(
     app: AppHandle,
 ) -> Result<(), String> {
     dlog!("[MEDIA CONTROL] play_pause requested for session {:?}", session_id);
-    if let Some(tab_id) = resolve_ext_tab_id(session_id.as_deref(), &state).await {
-        crate::bridge::enqueue_command(&app, crate::bridge::BridgeCommand { target: tab_id, action: "playPause".into(), position: None });
+    if let Some((target, client)) = resolve_ext_tab(session_id.as_deref(), &state).await {
+        crate::bridge::enqueue_command(&app, crate::bridge::BridgeCommand { target, client, action: "playPause".into(), position: None });
         return Ok(());
     }
     if let Some(sess) = resolve_target_session(session_id.as_deref(), &state).await {
@@ -898,8 +968,8 @@ pub async fn media_next(
     app: AppHandle,
 ) -> Result<(), String> {
     dlog!("[MEDIA CONTROL] next requested for session {:?}", session_id);
-    if let Some(tab_id) = resolve_ext_tab_id(session_id.as_deref(), &state).await {
-        crate::bridge::enqueue_command(&app, crate::bridge::BridgeCommand { target: tab_id, action: "next".into(), position: None });
+    if let Some((target, client)) = resolve_ext_tab(session_id.as_deref(), &state).await {
+        crate::bridge::enqueue_command(&app, crate::bridge::BridgeCommand { target, client, action: "next".into(), position: None });
         return Ok(());
     }
     if let Some(sess) = resolve_target_session(session_id.as_deref(), &state).await {
@@ -916,8 +986,8 @@ pub async fn media_prev(
     app: AppHandle,
 ) -> Result<(), String> {
     dlog!("[MEDIA CONTROL] prev requested for session {:?}", session_id);
-    if let Some(tab_id) = resolve_ext_tab_id(session_id.as_deref(), &state).await {
-        crate::bridge::enqueue_command(&app, crate::bridge::BridgeCommand { target: tab_id, action: "prev".into(), position: None });
+    if let Some((target, client)) = resolve_ext_tab(session_id.as_deref(), &state).await {
+        crate::bridge::enqueue_command(&app, crate::bridge::BridgeCommand { target, client, action: "prev".into(), position: None });
         return Ok(());
     }
     if let Some(sess) = resolve_target_session(session_id.as_deref(), &state).await {
@@ -933,8 +1003,8 @@ pub async fn media_toggle_mute(
     state: tauri::State<'_, MediaStateManager>,
     app: AppHandle,
 ) -> Result<Option<bool>, String> {
-    if let Some(tab_id) = resolve_ext_tab_id(session_id.as_deref(), &state).await {
-        crate::bridge::enqueue_command(&app, crate::bridge::BridgeCommand { target: tab_id, action: "toggleMute".into(), position: None });
+    if let Some((target, client)) = resolve_ext_tab(session_id.as_deref(), &state).await {
+        crate::bridge::enqueue_command(&app, crate::bridge::BridgeCommand { target, client, action: "toggleMute".into(), position: None });
         let tid = match session_id {
             Some(id) => Some(id),
             None => state.selected_id.lock().await.clone(),
@@ -982,8 +1052,8 @@ pub async fn media_focus_source(
     state: tauri::State<'_, MediaStateManager>,
     app: AppHandle,
 ) -> Result<(), String> {
-    if let Some(tab_id) = resolve_ext_tab_id(session_id.as_deref(), &state).await {
-        crate::bridge::enqueue_command(&app, crate::bridge::BridgeCommand { target: tab_id, action: "focusTab".into(), position: None });
+    if let Some((target, client)) = resolve_ext_tab(session_id.as_deref(), &state).await {
+        crate::bridge::enqueue_command(&app, crate::bridge::BridgeCommand { target, client, action: "focusTab".into(), position: None });
     }
     Ok(())
 }
@@ -998,11 +1068,12 @@ pub async fn media_seek(
 ) -> Result<(), String> {
     let clamped_pos = position.max(0.0);
     dlog!("[MEDIA SEEK] seek requested to {:.2}s for session {:?}", clamped_pos, session_id);
-    if let Some(tab_id) = resolve_ext_tab_id(session_id.as_deref(), &state).await {
+    if let Some((target, client)) = resolve_ext_tab(session_id.as_deref(), &state).await {
         crate::bridge::enqueue_command(
             &app,
             crate::bridge::BridgeCommand {
-                target: tab_id,
+                target,
+                client,
                 action: "seek".into(),
                 position: Some(clamped_pos),
             },
@@ -1120,12 +1191,12 @@ mod tests {
         apply_model(&mut s, &stopped);
         assert!(!s.has_media);
 
-        // Missing timeline -> live
+        // Not told yet, as at the start of every video
         let mut s = browser();
         apply_model(&mut s, &sample_model(None));
-        assert!(s.has_media);
-        assert!(s.is_live);
-        assert!(!s.can_seek);
+        assert!(s.has_media && !s.is_live);
+        apply_model(&mut s, &sample_model(Some(TimelineModel { start: 0, end: 0, position: 0, last_updated_at_ms: -11_644_473_600_000 })));
+        assert!(!s.is_live);
 
         // Zero duration timeline -> live
         let mut s = browser();
@@ -1135,7 +1206,7 @@ mod tests {
                 start: 0,
                 end: 0,
                 position: 0,
-                last_updated_at_ms: 0,
+                last_updated_at_ms: 1_798_000_000_000,
             })),
         );
         assert!(s.is_live);
@@ -1158,6 +1229,17 @@ mod tests {
         assert_eq!(s.timeline_start_ticks, 100 * 10_000_000);
         assert_eq!(s.duration, Some(180.0));
         assert_eq!(s.position, Some(45.0));
+    }
+
+    #[test]
+    fn notices_what_windows_no_longer_plays() {
+        let shown = |id: &str, source: &str, title: &str| MediaSession { id: id.into(), source: Some(source.into()), title: Some(title.into()), is_playing: true, ..Default::default() };
+        let shown = [shown("a", "Chrome", "Old"), shown("b", "Spotify.exe", "Song")];
+        let real = |source: &str, playing: bool, title: &str| (source.to_string(), playing, title.to_string());
+        assert_eq!(compare(&shown, &[real("Chrome", true, "Old"), real("Spotify.exe", true, "Song")]), (vec![], false));
+        assert_eq!(compare(&shown, &[real("Spotify.exe", true, "Song")]), (vec!["a".to_string()], false), "Chrome was closed");
+        assert_eq!(compare(&shown, &[real("Chrome", true, "New"), real("Spotify.exe", true, "Song")]), (vec![], true));
+        assert_eq!(compare(&shown, &[real("Chrome", true, "Old"), real("Spotify.exe", false, "Song")]), (vec![], true));
     }
 
     #[test]
@@ -1219,15 +1301,23 @@ mod tests {
             },
         );
 
-        let merged = merge_sessions(&gsmtc, &ext, true);
+        let merged = merge_sessions(&gsmtc, &ext, &HashMap::new(), true);
         assert_eq!(merged.len(), 2);
         assert_eq!(merged[0].id, "ext:tab_7");
         assert!(merged[0].is_live);
         assert_eq!(merged[1].id, "spotify_2");
 
         // When extension is inactive, GSMTC Chrome session stays intact.
-        let fallback = merge_sessions(&gsmtc, &ext, false);
+        let fallback = merge_sessions(&gsmtc, &ext, &HashMap::new(), false);
         assert_eq!(fallback.len(), 2);
         assert!(fallback.iter().any(|s| s.id == "chrome_1"));
+
+        // A hover preview, or a video you left: Chrome still names it, the extension knows better.
+        let left_in = |title: &str| HashMap::from([("chrome".to_string(), vec![title.to_string()])]);
+        let left = left_in("Lo-Fi Stream");
+        let ids = |ext_active| merge_sessions(&gsmtc, &HashMap::new(), &left, ext_active).into_iter().map(|s| s.id).collect::<Vec<_>>();
+        assert_eq!(ids(true), ["spotify_2"]);
+        assert_eq!(ids(false), ["chrome_1", "spotify_2"], "nobody to ask");
+        assert_eq!(merge_sessions(&gsmtc, &HashMap::new(), &left_in("Another"), true).len(), 2);
     }
 }

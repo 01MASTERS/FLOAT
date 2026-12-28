@@ -191,8 +191,8 @@ pub async fn set_radio(app: AppHandle, kind: String, on: bool) -> Result<Connect
 }
 
 fn settings_page_uri(page: &str) -> Result<String, String> {
-    const PAGES: [&str; 7] =
-        ["network-wifi", "bluetooth", "sound", "quiethours", "batterysaver", "notifications", "privacy-notifications"];
+    const PAGES: [&str; 6] =
+        ["network-wifi", "bluetooth", "sound", "batterysaver", "notifications", "privacy-notifications"];
     if PAGES.contains(&page) {
         Ok(format!("ms-settings:{page}"))
     } else {

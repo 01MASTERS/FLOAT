@@ -7,10 +7,13 @@ import { AntigravityTaskItem, ChromeDownloadItem, dismissAntigravityTask, FileOp
  * they go on when Settings closes. They send the same messages the real things
  * do: what you see is the real display, with made-up work behind it.
  */
-export type DemoKind = "claude" | "antigravity" | "build" | "download" | "extract" | "copy" | "move" | "message";
+export type DemoKind = "claude" | "antigravity" | "build" | "download" | "extract" | "copy" | "move" | "message" | "newYear";
 
 /** Sent to the window itself: say something now (useHello.ts). */
 export const SAY_NOW = "float-say-now";
+
+/** Sent to the window itself: dress up for New Year for a moment (FloatShell.tsx). */
+export const DRESS_UP = "float-dress-up";
 
 const REQUEST = "float-demo";
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -78,6 +81,7 @@ const PLAY: Record<DemoKind, () => Promise<void>> = {
   copy: () => playFiles("copy"),
   move: () => playFiles("move"),
   message: async () => void window.dispatchEvent(new Event(SAY_NOW)),
+  newYear: async () => void window.dispatchEvent(new Event(DRESS_UP)),
 };
 
 /** From Settings: ask the island to play one. */

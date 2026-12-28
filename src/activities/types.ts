@@ -1,6 +1,7 @@
 import { CalendarEvent, FileOp, TaskStep } from "../platform";
 import { MediaSession } from "../platform/media";
 import type { HolidayIconId } from "../services/holidays";
+import type { CatchUpItem } from "../services/catchUp";
 import { MeetingLinkMatch } from "../services/calendar";
 import { TimerState } from "./timerStore";
 
@@ -24,11 +25,12 @@ export const ActivityPriority = {
   meetingNow: 117,
   notification: 100,
   gmail: 102,
-  focus: 104,
   privacy: 105,
   bluetooth: 108,
   // Just a hello: anything real goes first.
   greeting: 76,
+  // What you missed, said once you are back.
+  catchUp: 77,
   shelf: 112,
   battery: 110,
   // A newer FLOAT is out.
@@ -192,6 +194,10 @@ export interface AntigravityTaskActivity {
   progress: number | null;
   detail: string | null;
   steps: TaskStep[];
+  /** It stopped to ask you this. */
+  question?: string | null;
+  /** The popup that says it has just begun. */
+  starting?: boolean;
   startedAt: number | null;
   /** When it finished; null while it is running. */
   endedAt: number | null;
@@ -240,6 +246,15 @@ export interface GreetingActivity {
   icon: HolidayIconId | null;
 }
 
+export interface CatchUpActivity {
+  kind: "catchUp";
+  id: string;
+  priority: number;
+  items: CatchUpItem[];
+  /** How many more there are than fit. */
+  more: number;
+}
+
 export interface TextCopiedActivity {
   kind: "textCopied";
   id: string;
@@ -247,13 +262,6 @@ export interface TextCopiedActivity {
   lines: number;
   /** First line, for the preview. */
   preview: string;
-}
-
-export interface FocusActivity {
-  kind: "focus";
-  id: string;
-  priority: number;
-  active: boolean;
 }
 
 export interface TimerActivity {
@@ -283,6 +291,7 @@ export type Activity =
   | MeetingActivity
   | TextCopiedActivity
   | GreetingActivity
+  | CatchUpActivity
   | UpdateActivity
   | MicActivity
   | TimerActivity
@@ -293,7 +302,6 @@ export type Activity =
   | VolumeActivity
   | BatteryActivity
   | PrivacyActivity
-  | FocusActivity
   | BluetoothActivity
   | ShelfActivity
   | DownloadActivity
@@ -309,7 +317,6 @@ export type Activity =
 export type StatusActivity =
   | BatteryActivity
   | PrivacyActivity
-  | FocusActivity
   | TimerDoneActivity
   | BluetoothActivity
   | ShelfActivity
@@ -322,13 +329,13 @@ export type StatusActivity =
   | CallActivity
   | TextCopiedActivity
   | GreetingActivity
+  | CatchUpActivity
   | MicActivity
   | BrightnessActivity;
 
 const STATUS_KINDS = new Set<string>([
   "battery",
   "privacy",
-  "focus",
   "timerDone",
   "bluetooth",
   "shelf",
@@ -341,6 +348,7 @@ const STATUS_KINDS = new Set<string>([
   "call",
   "textCopied",
   "greeting",
+  "catchUp",
   "mic",
   "brightness",
 ]);

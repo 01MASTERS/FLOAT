@@ -1,0 +1,79 @@
+/* ---- New Year: rockets over a city, and gold in the air ---- */
+.new-year-sky {
+  position: absolute;
+  inset: 0;
+}
+
+.burst {
+  position: absolute;
+  overflow: visible;
+  opacity: 0;
+  translate: -50% -50%;
+  animation: burst 5.4s cubic-bezier(0.12, 0.7, 0.2, 1) infinite;
+  will-change: transform, opacity;
+}
+
+/* Out in a moment, then a long glow while the next ones go up. */
+@keyframes burst {
+  0% {
+    opacity: 0;
+    transform: scale(0.05);
+  }
+  6% {
+    opacity: 0.95;
+  }
+  26% {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+  52%,
+  100% {
+    opacity: 0;
+    transform: translateY(7px) scale(1.06);
+  }
+}
+
+.new-year-year {
+  position: absolute;
+  top: 58px;
+  right: 34px;
+  font-size: 46px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: transparent;
+  background: linear-gradient(180deg, #fff3cf, #ffcf70 55%, #e79a4c);
+  background-clip: text;
+  -webkit-background-clip: text;
+  filter: drop-shadow(0 2px 10px rgba(255, 190, 90, 0.35));
+}
+
+.snowfall.gold > .far {
+  animation-duration: 38s;
+}
+
+.snowfall.gold > .near {
+  animation-duration: 26s;
+}
+
+.light-string {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 12;
+  height: 12px;
+  background: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='120'%20height='16'%3E%3Cpath%20d='M0%202Q30%2011%2060%202T120%202'%20fill='none'%20stroke='%238b7a5a'%20stroke-opacity='.8'/%3E%3Cg%20stroke='%23fff'%20stroke-opacity='.25'%20stroke-width='3.5'%3E%3Ccircle%20cx='15'%20cy='7.5'%20r='1.9'%20fill='%23ffd27a'/%3E%3Ccircle%20cx='38'%20cy='7.8'%20r='1.9'%20fill='%23ff9d7a'/%3E%3Ccircle%20cx='60'%20cy='3.5'%20r='1.9'%20fill='%23ffe9b0'/%3E%3C/g%3E%3C/svg%3E") 0 0 / 90px 12px repeat-x;
+  pointer-events: none;
+}
+
+.float-shell:not(.expanded) .light-string {
+  height: 8px;
+  background-size: 60px 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .burst {
+    animation: none;
+    opacity: 0.5;
+  }
+}

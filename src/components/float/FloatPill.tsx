@@ -9,6 +9,7 @@ import { CopyCode } from "./CopyCode";
 import { openNotificationApp, removeNotification } from "../../platform";
 import { VolumeHud } from "./VolumeHud";
 import { IdleNotch } from "./IdleNotch";
+import type { Season } from "../../services/messages";
 import type { IdleClock } from "../../services/settings";
 import { CalendarAlertActivity, MeetingActivity, StatusActivity, TimerActivity, UpdateActivity, VolumeActivity } from "../../activities/types";
 import { UpdatePill } from "./UpdatePill";
@@ -17,6 +18,7 @@ import { openBrowserUrl } from "../../platform";
 import { TimerPill } from "./Timer";
 import { DropZone } from "./Shelf";
 import { StatusHud } from "./StatusHud";
+import type { CatchUpItem } from "../../services/catchUp";
 import "./FloatPill.css";
 
 interface FloatPillProps {
@@ -33,9 +35,11 @@ interface FloatPillProps {
   idleClock?: IdleClock;
   /** A newer FLOAT that is out, or null. */
   newVersion?: string | null;
-  christmas?: boolean;
+  season?: Season | null;
   volume?: VolumeActivity | null;
   status?: StatusActivity | null;
+  /** What you missed: show one of them in the panel. */
+  onOpenNews?: (where: CatchUpItem["where"]) => void;
   timer?: TimerActivity | null;
   meeting?: MeetingActivity | null;
   onDismissMeeting?: () => void;
@@ -62,9 +66,10 @@ export const FloatPill: React.FC<FloatPillProps> = ({
   showContent = true,
   idleClock = "off",
   newVersion = null,
-  christmas = false,
+  season = null,
   volume = null,
   status = null,
+  onOpenNews = () => {},
   timer = null,
   meeting = null,
   onDismissMeeting = () => {},
@@ -122,7 +127,7 @@ export const FloatPill: React.FC<FloatPillProps> = ({
         ) : volume ? (
           <VolumeHud activity={volume} onChange={onVolumeChange} />
         ) : status ? (
-          <StatusHud activity={status} />
+          <StatusHud activity={status} onOpenNews={onOpenNews} />
         ) : update ? (
           <UpdatePill activity={update} onLater={onUpdateLater} onBusy={onUpdateBusy} />
         ) : meeting ? (
@@ -213,9 +218,8 @@ export const FloatPill: React.FC<FloatPillProps> = ({
                 </>
               )}
             </div>
-            {notification.code ? (
-              <CopyCode key={notification.notificationId} code={notification.code} hidden={!showContent} className="status-hud-btn" />
-            ) : showContent && notification.canReply && typeof notification.notificationId === "number" ? (
+            {notification.code && <CopyCode key={notification.notificationId} code={notification.code} hidden={!showContent} className="status-hud-btn" />}
+            {showContent && notification.canReply && typeof notification.notificationId === "number" ? (
               <button
                 type="button"
                 className="status-hud-btn"
@@ -249,7 +253,7 @@ export const FloatPill: React.FC<FloatPillProps> = ({
         ) : media?.hasMedia ? (
           <MediaWidgetPill media={media} sessionCount={sessionCount} isPreview={isPreview} />
         ) : (
-          <IdleNotch isPreview={isPreview} hasUnread={hasPresence} clock={idleClock} newVersion={newVersion} christmas={christmas} />
+          <IdleNotch isPreview={isPreview} hasUnread={hasPresence} clock={idleClock} newVersion={newVersion} season={season} />
         )}
           </motion.div>
         </AnimatePresence>

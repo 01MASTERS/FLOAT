@@ -134,6 +134,11 @@
   color: var(--green);
 }
 
+.agents-count.asks {
+  color: var(--agent-text);
+  font-weight: 600;
+}
+
 .agents-count.failed {
   color: var(--red);
 }
@@ -215,14 +220,120 @@
   min-width: 0;
 }
 
-.agents-step-detail {
-  display: block;
+.agents-step.skipped {
+  color: var(--text-3);
+}
+
+/* What it is doing right now, under its track. */
+.agents-now {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+  min-height: 22px;
+  color: var(--text-2);
+  font-size: var(--t-footnote);
+}
+
+.agents-now > svg {
+  flex-shrink: 0;
+  color: var(--agent);
+}
+
+.agents-now.running > svg {
+  animation: agents-breathe 1.8s ease-in-out infinite;
+}
+
+.agents-now.failed > svg {
+  color: var(--red);
+}
+
+.agents-now.asks .agents-now-text {
+  color: var(--text-1);
+  font-weight: 500;
+}
+
+.agents-now-text,
+.agents-log-text {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.agents-log-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  padding: 3px 9px;
+  border: none;
+  border-radius: 999px;
+  background: var(--fill-1);
+  color: var(--text-1);
+  font: inherit;
   font-size: var(--t-caption);
-  font-weight: 400;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.agents-log-toggle:hover {
+  background: var(--fill-2);
+}
+
+.agents-log {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 5px;
+  min-height: 0;
+  margin: 0 calc(var(--s-2) * -1) 0 0;
+  padding: 2px var(--s-2) 2px 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.agents-log-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
   color: var(--text-2);
+  font-size: var(--t-footnote);
+  line-height: 1.35;
+}
+
+.agents-log-line svg {
+  flex-shrink: 0;
+  color: var(--text-3);
+}
+
+/* Its own words stand out from its work. */
+.agents-log-line.say,
+.agents-log-line.going {
+  color: var(--text-1);
+}
+
+.agents-log-line.going svg {
+  color: var(--agent);
+}
+
+.agents-log-line.failed svg {
+  color: var(--red);
+}
+
+.agents-log-time {
+  flex-shrink: 0;
+  color: var(--text-3);
+  font-size: var(--t-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes agents-breathe {
+  50% {
+    opacity: 0.4;
+  }
 }
 
 .agents-dots circle {
@@ -245,5 +356,9 @@
   .agents-dots circle {
     animation: none;
     opacity: 0.7;
+  }
+
+  .agents-now.running > svg {
+    animation: none;
   }
 }

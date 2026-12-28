@@ -27,9 +27,32 @@
   const heard = new WeakSet();
   const isPlaying = (el) => !el.paused && !el.ended && el.readyState >= 2;
 
+  /** Whether you went to this video, or it plays because the pointer or the
+   *  page is over it: YouTube's and Netflix's previews, Twitch's front page. */
+  function isOpened(el) {
+    if (platform === "youtube") return Boolean(el.closest("#movie_player, #shorts-player, ytmusic-player"));
+    if (platform === "twitch") return location.pathname !== "/" && !location.pathname.startsWith("/directory");
+    if (host.endsWith("netflix.com")) return location.pathname.startsWith("/watch");
+    return true;
+  }
+
+  // Titles this page no longer stands for: a preview, or a video you left.
+  // The browser goes on naming them to Windows, and FLOAT has to know better.
+  const left = new Set();
+  function leave(title) {
+    if (!title) return;
+    left.delete(title);
+    left.add(title);
+    if (left.size > 5) left.delete(left.values().next().value);
+  }
+
   function findPrimaryMedia() {
     const els = Array.from(document.querySelectorAll("video, audio"));
-    for (const el of els) if (isPlaying(el) && !el.muted && el.volume > 0) heard.add(el);
+    for (const el of els) {
+      if (!isPlaying(el) || el.muted || el.volume === 0) continue;
+      if (isOpened(el)) heard.add(el);
+      else leave(navigator.mediaSession?.metadata?.title || document.title);
+    }
     const byArea = (a, b) => areaOf(b) - areaOf(a);
     const known = els.filter((el) => heard.has(el));
     const playing = known.filter(isPlaying).sort(byArea)[0];
@@ -43,29 +66,46 @@
     return r.width > 0 && r.height > 0 ? r.width * r.height : 0;
   }
 
+  /** What YouTube's player says of its video (youtube.js), or null. */
+  function askPlayer() {
+    document.dispatchEvent(new CustomEvent("float-player-ask"));
+    const answer = document.documentElement.dataset.floatPlayer;
+    delete document.documentElement.dataset.floatPlayer;
+    try {
+      return JSON.parse(answer);
+    } catch {
+      return null;
+    }
+  }
+
   function extractYouTubeInfo(el) {
-    const ms = navigator.mediaSession?.metadata;
+    const player = askPlayer();
+    // Left over from the video before this one until YouTube gets to it.
+    const metadata = navigator.mediaSession?.metadata;
+    const ms = !player?.title || metadata?.title === player.title ? metadata : null;
     const urlParams = new URLSearchParams(location.search);
-    const vid = urlParams.get("v");
+    const vid = player?.id || urlParams.get("v");
     const isShort = location.pathname.startsWith("/shorts/");
     const title =
+      player?.title ||
       ms?.title ||
       document.querySelector("h1.ytd-watch-metadata yt-formatted-string")?.textContent?.trim() ||
       document.title.replace(/\s*-\s*YouTube$/, "").trim();
     const artist =
       ms?.artist ||
+      player?.author ||
       document.querySelector("#channel-name a")?.textContent?.trim() ||
       "YouTube";
-    // The player marks its clock as live; the badge itself is in every video,
-    // hidden, and is "disabled" exactly when you are at the live edge.
-    const isLive = Boolean(document.querySelector(".ytp-time-display.ytp-live")) || el.duration === Infinity;
+    // Without the player's word, its clock is marked as live once it runs. The
+    // badge is in every video, hidden, and "disabled" exactly at the live edge.
+    const isLive = player ? player.live : Boolean(document.querySelector(".ytp-time-display.ytp-live")) || el.duration === Infinity;
     let thumbnailUrl =
       ms?.artwork?.[ms.artwork.length - 1]?.src ||
       (vid ? `https://i.ytimg.com/vi/${vid}/hqdefault.jpg` : undefined);
     if (isShort && !thumbnailUrl) {
       thumbnailUrl = document.querySelector("meta[property='og:image']")?.content;
     }
-    return { title, artist, isLive, thumbnailUrl };
+    return { title, artist, isLive, thumbnailUrl, isAd: Boolean(el.closest(".ad-showing")), isFixed: Boolean(player?.fixed) };
   }
 
   function extractInstagramInfo(el) {
@@ -95,9 +135,10 @@
 
   function extractGenericInfo(el) {
     const ms = navigator.mediaSession?.metadata;
-    const isLive =
-      el.duration === Infinity ||
-      (platform === "twitch" && Boolean(document.querySelector(".live-indicator-container, [data-a-target='player-overlay-live-indicator']")));
+    // Twitch's recordings are at /videos/... and /clip/...; its page names other
+    // channels that are live on every one of them.
+    const isRecording = platform === "twitch" && /^\/videos\/|\/clip\//.test(location.pathname);
+    const isLive = el.duration === Infinity && !isRecording;
     const title = ms?.title || document.title.trim() || platform;
     const artist = ms?.artist || (platform === "twitch" ? "Twitch" : host.replace(/^www\./, ""));
     const thumbnailUrl =
@@ -112,7 +153,14 @@
   // playback is live; from there the edge moves on with the clock.
   let youTubeEdge = null;
   function liveEdgeOf(el) {
-    if (platform !== "youtube") return el.seekable.length > 0 ? el.seekable.end(el.seekable.length - 1) : undefined;
+    const behind = platform === "youtube" ? askPlayer()?.behind : undefined;
+    if (behind !== undefined) return el.currentTime + behind;
+    if (platform !== "youtube") {
+      const end = (ranges) => (ranges.length > 0 ? ranges.end(ranges.length - 1) : undefined);
+      const edge = end(el.seekable);
+      // "Any time at all", say players that can't go back; what has arrived is live then.
+      return edge === undefined || edge - el.currentTime > 86_400 ? end(el.buffered) : edge;
+    }
     const badge = document.querySelector(".ytp-live-badge");
     if (badge?.disabled || youTubeEdge?.page !== location.href) {
       youTubeEdge = { page: location.href, position: el.currentTime, at: Date.now() };
@@ -131,8 +179,9 @@
         ? extractInstagramInfo(el)
         : extractGenericInfo(el);
 
-    const hasFiniteDur = !info.isLive && Number.isFinite(el.duration) && el.duration > 0;
-    const dvrMax = info.isLive ? liveEdgeOf(el) : undefined;
+    // The length of an ad isn't the video's.
+    const hasFiniteDur = !info.isLive && !info.isAd && Number.isFinite(el.duration) && el.duration > 0;
+    const dvrMax = info.isLive && !info.isAd && !info.isFixed ? liveEdgeOf(el) : undefined;
     const dvrPos = dvrMax !== undefined ? el.currentTime : undefined;
 
     return {
@@ -172,13 +221,28 @@
     else syncPlayTimer(false);
   };
 
-  function emitSnapshot(force = false) {
+  /** The video on show, and the titles that aren't any more; null for a page with neither. */
+  let lastTitle = "";
+  function readPage() {
     const snap = readSnapshot();
-    if (!snap) {
+    const title = snap?.title ?? "";
+    if (lastTitle && lastTitle !== title) leave(lastTitle);
+    lastTitle = title;
+    // An ad before the video goes by its own name.
+    const named = navigator.mediaSession?.metadata?.title;
+    if (named !== title) leave(named);
+    left.delete(title);
+    return snap || left.size > 0 ? { ...(snap ?? { hasMedia: false }), left: [...left] } : null;
+  }
+
+  function emitSnapshot(force = false) {
+    const snap = readPage();
+    if (!snap?.hasMedia) {
       syncPlayTimer(false);
-      if (lastSignature !== "none") {
-        lastSignature = "none";
-        send(null);
+      const signature = snap ? JSON.stringify(snap) : "none";
+      if (lastSignature !== signature) {
+        lastSignature = signature;
+        send(snap);
       }
       return;
     }
@@ -224,7 +288,7 @@
   const usableLiveBadge = () => document.querySelector(".ytp-time-display.ytp-live .ytp-live-badge:not(:disabled)");
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-    if (msg?.type === "report") return sendResponse(readSnapshot());
+    if (msg?.type === "report") return sendResponse(readPage());
     if (msg?.type !== "media-command") return;
     const el = findPrimaryMedia() || trackedEl;
     if (!el) return sendResponse({ ok: false });

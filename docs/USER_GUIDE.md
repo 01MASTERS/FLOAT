@@ -92,7 +92,6 @@ By default (Idle Behavior **Island**) FLOAT stays as the notch. If you set Idle 
   - **Equalizer Bars**: Live 3-bar visualizer when media is playing.
   - **Paused Indicator**: Subtle central dot when media is paused.
   - **Notification Dot**: Glowing blue dot on the upper-right corner when unread notifications exist.
-  - **Focus Dot**: Indicator when Windows Focus Assist / Quiet Hours is active.
 
 ---
 
@@ -107,6 +106,9 @@ By default (Idle Behavior **Island**) FLOAT stays as the notch. If you set Idle 
 ## 9. Media & Spotify Integration
 
 FLOAT communicates with the Windows Global System Media Transport Controls (GSMTC) service:
+- **What counts**: Media you opened, with sound. A video that plays under the pointer, a muted one and an ad don't. **Settings › Island › Media** chooses between everything, all but short clips (Reels, TikTok, X, Shorts; the default) and only music.
+- **When it goes**: As soon as you leave the video, close its tab or close the app. A web video left paused goes after 10 minutes; music stays.
+- **Live**: With the browser extension, YouTube's own player says whether it is live. Streams that can't be wound back have no scrubber.
 - **Supported Players**: Spotify, Apple Music, Tidal, YouTube (Chrome, Edge, Firefox), VLC, Windows Media Player.
 - **Metadata**: Live extraction of track title, artist name, and embedded album art.
 - **Marquee**: Long song titles scroll in a continuous loop without being cut off.
@@ -177,6 +179,7 @@ To view stored notifications at any time:
 
 ## 16. Individual Dismissal & Clear All
 
+- **Kept here**: Finished downloads (a click opens the file) and the balloon tips of tray programs, which Windows itself doesn't keep.
 - **Individual Dismissal**: Click the circular `✕` button on any notification card to dismiss it. The card animates out and the badge count updates immediately.
 - **Clear All**: Click **Clear All** in the top-right corner to dismiss all notifications simultaneously and transition to the empty state (*"No new notifications"*).
 - **Clear All on the Gmail tab**: Hides the listed mail in FLOAT only. It stays unread in Gmail, and newer mail still shows up.
@@ -203,7 +206,7 @@ Things you do are on the left of the top bar; system things are on the right.
 3. **Tasks (check)**: A to-do list. Type into *New task* and press Enter; click the circle to tick a task off; hover a task to delete it; **Clear done** removes finished tasks. Tasks are stored only on this PC.
 4. **Timer (stopwatch)**: The big readout is editable: click the minutes or seconds, type any duration, and press Enter (or the play button). Presets sit beneath it, and your last custom duration is remembered. Switch to **Stopwatch** with the control at the top.
 5. **Notifications (bell)**: Notification history, newest first. A dot on the bell means there are some. Press ✕ on a row to clear just that one, or **Clear all**.
-6. **Controls (sliders)**: Wi-Fi and Bluetooth switches, volume and brightness sliders, battery and Focus status, and a CPU / memory / network strip (click CPU or RAM for Task Manager). The device under the volume slider opens the sound outputs, spatial sound and a volume mixer with a slider for each app. While you drag the brightness slider the rest of the panel hides, so you see the screen. **Networks…** lists nearby Wi-Fi networks; click one to join (a password field appears if Windows doesn't already know it). **Devices…** lists paired Bluetooth devices; Windows only lets its own flyout connect a paired device, so **Connect…** opens that flyout. **FLOAT Settings** opens appearance, behavior and widget options.
+6. **Controls (sliders)**: Wi-Fi and Bluetooth switches, volume and brightness sliders, the battery, and a CPU / memory / network strip (click CPU or RAM for Task Manager). The device under the volume slider opens the sound outputs, spatial sound and a volume mixer with a slider for each app. While you drag the brightness slider the rest of the panel hides, so you see the screen. **Networks…** lists nearby Wi-Fi networks; click one to join (a password field appears if Windows doesn't already know it). **Devices…** lists paired Bluetooth devices; Windows only lets its own flyout connect a paired device, so **Connect…** opens that flyout. The small gear beside the battery opens FLOAT's settings.
 
 ---
 
@@ -214,17 +217,18 @@ Besides music and notifications, the notch briefly shows:
 - **Charging** when you plug in, **Low Battery** at 20% and 10%.
 - **Bluetooth** devices connecting or disconnecting.
 - **Camera / Microphone in use**, naming the app; small green (camera) and orange (microphone) dots stay beside the notch while in use.
-- **Focus** turning on or off.
 - **Timer** countdowns (they take over the notch and move music to the side bubble) and a chime when one finishes.
 - **Files** being copied, moved, deleted or extracted in Explorer, 7-Zip or WinRAR, with percentage and time left. The last 50 stay as a history, on this PC only. "Last seen at 62%" means the progress window closed before FLOAT saw it finish: it was cancelled, or very quick.
 - **Downloads** starting and finishing, with **Open** and **Show in folder**.
 - **Added to Shelf** after you drop files on the notch.
+- **Claude, Antigravity and your own builds** when they start, while they run and when they are done.
+- **Catch-up**: what you missed while you were away (five minutes without touching the PC), it was locked, or a full-screen app hid the island. One line, with at most four things: agents, notifications, emails, downloads and file jobs. Click one to open it. It leaves out what you turned off: notifications and emails without **Preview banners**, files without **Downloads and file progress**.
 
 ---
 
 ## 19. Personalization & Settings
 
-All settings are stored in `localStorage` (`float_settings_v1`) and take effect immediately:
+All settings are stored in `localStorage` (`float_settings_v1`) and take effect immediately. **Performance** isn't a setting: it draws the memory FLOAT and its web engine have used over the last 1, 6 or 24 hours. The history is kept in memory only and starts again with FLOAT.
 
 | Setting | Range / Options | Default | Description |
 | :--- | :--- | :--- | :--- |
@@ -241,7 +245,9 @@ All settings are stored in `localStorage` (`float_settings_v1`) and take effect 
 | **Calendar** | ICS link | empty | Paste your calendar's private ICS link to show your next event on Home. |
 | **Open on Hover** | `On` / `Off` | `On` | Hovering the notch opens the panel. Off: click to open, hover only previews. |
 | **Show Seconds** | `On` / `Off` | `Off` | Seconds in the island's time and the clock on Home. |
-| **Christmas Snow** | `On` / `Off` | `On` | Soft snow and a few small trees, only from December 15 to January 1. |
+| **Christmas Snow** | `On` / `Off` | `On` | Soft snow and a few small trees, from December 15 until New Year. |
+| **New Year Fireworks** | `On` / `Off` | `On` | Fireworks on Home, fairy lights and a countdown, from December 31 to January 3. **Show now** previews it. |
+| **Media: Show on the island** | `Everything`, `Music, videos and live streams`, `Only music` | `Music, videos and live streams` | Which media shows. |
 | **Friendly Messages** | `Off`, `Only hellos`, `A few a day`, `Every hour` | `A few a day` | How often FLOAT says something. Off also turns off its playful words for agents. |
 | **Hide in Fullscreen** | `On` / `Off` | `On` | Hides the island while a fullscreen game, video or presentation is focused. |
 | **Synced Lyrics** | `On` / `Off` | `Off` | Shows the current lyric line on Home. Sends the track title and artist to lrclib.net. |

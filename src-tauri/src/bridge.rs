@@ -9,11 +9,11 @@
 //! manifest. So there is nothing to pair. Scripts, which have no such origin,
 //! use the random per-install token in app config (`bridge.json`).
 //!
-//! shortcut: tabs and downloads of one linked browser at a time; key them by
-//! browser if people link two.
+//! shortcut: downloads and mail of one linked browser at a time; key them by
+//! `client`, as media tabs are, if people download in two at once.
 
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -27,6 +27,9 @@ pub const BRIDGE_PORT: u16 = 47823;
 const EXTENSION_ORIGIN: &str = "chrome-extension://lclihfibdkibbdmafijhhjagjolkpech";
 const MAX_REQUEST_BYTES: usize = 512 * 1024;
 const EXT_ACTIVE_WINDOW_MS: u64 = 35_000;
+const COMES_BACK: Duration = Duration::from_secs(5);
+/// Lines of a run's log that are kept.
+pub const LOG_KEPT: usize = 40;
 
 #[derive(Clone, Serialize, Deserialize)]
 struct BridgeConfig {
@@ -42,6 +45,9 @@ pub struct BridgeCommand {
     pub action: String,
     #[serde(default)]
     pub position: Option<f64>,
+    /// The browser the tab is in; None for whichever answers first.
+    #[serde(skip)]
+    pub client: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, Default)]
@@ -158,8 +164,24 @@ fn clean_mail(mut mail: MailStatus) -> MailStatus {
 #[derive(Clone, Serialize, Deserialize, Debug, Default, PartialEq)]
 pub struct TaskStep {
     pub title: String,
-    /// "pending" | "in_progress" | "completed"
+    /// "pending" | "in_progress" | "completed" | "skipped" (never ticked off)
     pub status: String,
+}
+
+/// One thing an agent did, or said it would.
+#[derive(Clone, Serialize, Deserialize, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LogLine {
+    /// Unix ms.
+    pub at: u64,
+    /// "say" | "run" | "read" | "edit" | "search" | "web" | "agent" | "ask" | "tool"
+    pub kind: String,
+    pub text: String,
+    /// None while it is still going.
+    #[serde(default)]
+    pub ended_at: Option<u64>,
+    #[serde(default)]
+    pub failed: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, Default)]
@@ -177,6 +199,12 @@ pub struct AntigravityTaskItem {
     /// The agent's own plan, when it keeps one.
     #[serde(default)]
     pub steps: Vec<TaskStep>,
+    /// What it has been doing, oldest first.
+    #[serde(default)]
+    pub log: Vec<LogLine>,
+    /// It ended its turn with a question for you.
+    #[serde(default)]
+    pub question: Option<String>,
     /// When the work began, in Unix ms.
     #[serde(default)]
     pub started_at: Option<u64>,
@@ -207,6 +235,8 @@ pub struct BridgeState {
     pub token: Mutex<String>,
     pub running: AtomicBool,
     pub last_ext_seen_ms: AtomicU64,
+    /// When each linked browser was last heard, by its id.
+    clients: Mutex<HashMap<String, u64>>,
     pub last_task_seen_ms: AtomicU64,
     pub active_tab_count: AtomicU64,
     pub commands: (Mutex<VecDeque<BridgeCommand>>, Condvar),
@@ -221,6 +251,7 @@ impl Default for BridgeState {
             token: Mutex::new(String::new()),
             running: AtomicBool::new(false),
             last_ext_seen_ms: AtomicU64::new(0),
+            clients: Mutex::default(),
             last_task_seen_ms: AtomicU64::new(0),
             active_tab_count: AtomicU64::new(0),
             commands: (Mutex::new(VecDeque::new()), Condvar::new()),
@@ -299,6 +330,20 @@ fn load_or_create_token(app: &AppHandle) -> String {
     generate_token()
 }
 
+impl BridgeState {
+    fn heard(&self, client: &str) {
+        let now = now_ms();
+        self.last_ext_seen_ms.store(now, Ordering::Relaxed);
+        if let Ok(mut clients) = self.clients.lock() {
+            clients.insert(client.into(), now);
+        }
+    }
+
+    fn heard_since(&self, client: &str, at: u64) -> bool {
+        self.clients.lock().is_ok_and(|c| c.get(client).is_some_and(|seen| *seen > at))
+    }
+}
+
 fn constant_time_eq(a: &str, b: &str) -> bool {
     let (ab, bb) = (a.as_bytes(), b.as_bytes());
     if ab.len() != bb.len() {
@@ -323,22 +368,28 @@ pub fn enqueue_command(app: &AppHandle, cmd: BridgeCommand) {
     };
 }
 
-fn drain_commands(state: &BridgeState) -> Vec<BridgeCommand> {
-    let (lock, _) = &state.commands;
-    lock.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default()
+/// Take the commands meant for one browser out of the queue.
+fn take_for(queue: &mut VecDeque<BridgeCommand>, client: &str) -> Vec<BridgeCommand> {
+    let (mine, others) = queue.drain(..).partition(|c| c.client.as_deref().is_none_or(|to| to == client));
+    *queue = others;
+    Vec::from(mine)
 }
 
-fn wait_commands(state: &BridgeState, timeout: Duration) -> Vec<BridgeCommand> {
+fn drain_commands(state: &BridgeState, client: &str) -> Vec<BridgeCommand> {
+    let (lock, _) = &state.commands;
+    lock.lock().map(|mut q| take_for(&mut q, client)).unwrap_or_default()
+}
+
+/// Waits for a command for this browser; also over when it is `gone`.
+fn wait_commands(state: &BridgeState, client: &str, timeout: Duration, gone: &AtomicBool) -> Vec<BridgeCommand> {
     let (lock, cv) = &state.commands;
-    let Ok(mut guard) = lock.lock() else {
+    let Ok(queue) = lock.lock() else {
         return Vec::new();
     };
-    if !guard.is_empty() {
-        return guard.drain(..).collect();
-    }
-    match cv.wait_timeout(guard, timeout) {
-        Ok((mut q, _)) => q.drain(..).collect(),
-        Err(_) => Vec::new(),
+    let nothing_yet = |q: &mut VecDeque<BridgeCommand>| !gone.load(Ordering::Acquire) && !q.iter().any(|c| c.client.as_deref().is_none_or(|to| to == client));
+    match cv.wait_timeout_while(queue, timeout, nothing_yet) {
+        Ok((mut q, _)) if !gone.load(Ordering::Acquire) => take_for(&mut q, client),
+        _ => Vec::new(),
     }
 }
 
@@ -416,7 +467,18 @@ fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, Vec<(Str
 #[serde(rename_all = "camelCase")]
 struct MediaSyncRequest {
     #[serde(default)]
+    client: String,
+    #[serde(default)]
     sessions: Vec<ExtMediaSession>,
+    /// Titles of previews and of videos you left, which the browser still names to Windows.
+    #[serde(default)]
+    left: Vec<String>,
+}
+
+#[derive(Deserialize, Default)]
+struct WaitRequest {
+    #[serde(default)]
+    client: String,
 }
 
 #[derive(Deserialize)]
@@ -489,37 +551,47 @@ fn handle_client(mut stream: TcpStream, app: AppHandle, state: Arc<BridgeState>)
                 write_response(&mut stream, "400 Bad Request", r#"{"error":"bad json"}"#, origin);
                 return;
             };
-            state.last_ext_seen_ms.store(now_ms(), Ordering::Relaxed);
+            state.heard(&req.client);
             state.active_tab_count.store(req.sessions.len() as u64, Ordering::Relaxed);
-            crate::media::ingest_extension_sessions(&app, req.sessions);
-            let commands = drain_commands(&state);
+            let commands = drain_commands(&state, &req.client);
+            crate::media::ingest_extension_sessions(&app, req.client, req.sessions, req.left);
             let resp = serde_json::json!({ "ok": true, "commands": commands }).to_string();
             write_response(&mut stream, "200 OK", &resp, origin);
         }
         // POST, because browsers leave the origin out of a plain GET.
         ("POST", "/api/commands/wait") => {
-            state.last_ext_seen_ms.store(now_ms(), Ordering::Relaxed);
             // Chrome closing drops this connection: that's how its tabs leave
             // the island at once instead of lingering as ghosts.
+            let WaitRequest { client } = serde_json::from_slice(&body).unwrap_or_default();
+            state.heard(&client);
             let answered = Arc::new(AtomicBool::new(false));
+            let gone = Arc::new(AtomicBool::new(false));
             if let Ok(mut peer) = stream.try_clone() {
-                let (answered, app) = (answered.clone(), app.clone());
+                let (answered, gone, app, client) = (answered.clone(), gone.clone(), app.clone(), client.clone());
                 let _ = peer.set_read_timeout(None);
                 let _ = std::thread::Builder::new().name("float-bridge-peer".into()).spawn(move || {
-                    let gone = !matches!(peer.read(&mut [0u8; 1]), Ok(n) if n > 0);
-                    if gone && !answered.load(Ordering::Acquire) {
-                        crate::media::ingest_extension_sessions(&app, Vec::new());
+                    let closed = !matches!(peer.read(&mut [0u8; 1]), Ok(n) if n > 0);
+                    if closed && !answered.load(Ordering::Acquire) {
+                        crate::media::ingest_extension_sessions(&app, client, Vec::new(), Vec::new());
                         // Free the waiting thread, so it can't take a command
                         // meant for the next connection.
+                        gone.store(true, Ordering::Release);
                         app.state::<Arc<BridgeState>>().commands.1.notify_all();
                     }
                 });
             }
-            let commands = wait_commands(&state, Duration::from_secs(20));
+            let commands = wait_commands(&state, &client, Duration::from_secs(20), &gone);
             answered.store(true, Ordering::Release);
             let resp = serde_json::json!({ "commands": commands }).to_string();
             write_response(&mut stream, "200 OK", &resp, origin);
             let _ = stream.shutdown(std::net::Shutdown::Both);
+            // It asks again at once. One that doesn't went away in between,
+            // when there was no connection to notice it by.
+            let answered_at = now_ms();
+            std::thread::sleep(COMES_BACK);
+            if !state.heard_since(&client, answered_at) {
+                crate::media::ingest_extension_sessions(&app, client, Vec::new(), Vec::new());
+            }
         }
         ("POST", "/api/downloads/sync") => {
             let Ok(req) = serde_json::from_slice::<DownloadsSyncRequest>(&body) else {
@@ -584,6 +656,26 @@ fn put_task(tasks: &mut Vec<AntigravityTaskItem>, mut task: AntigravityTaskItem)
         let going = known.map(|i| &tasks[i]).filter(|t| t.status == "running");
         task.started_at = going.and_then(|t| t.started_at).or(Some(task.updated_at));
     }
+    // Agents bring their own log; a script's is what it said along the way.
+    if task.log.is_empty() {
+        let running = task.status == "running";
+        // Started again: that is another run.
+        let same_run = known.map(|i| &tasks[i]).filter(|t| t.status == "running" || !running);
+        task.log = same_run.map(|t| t.log.clone()).unwrap_or_default();
+        let said = task.detail.clone().filter(|d| task.log.last().is_none_or(|l| l.text != *d));
+        if said.is_some() || !running {
+            if let Some(last) = task.log.last_mut().filter(|l| l.ended_at.is_none()) {
+                last.ended_at = Some(task.updated_at);
+                last.failed = task.status == "failed";
+            }
+        }
+        if let Some(text) = said {
+            let ended_at = (!running).then_some(task.updated_at);
+            task.log.push(LogLine { at: task.updated_at, kind: "run".into(), text, ended_at, failed: task.status == "failed" });
+        }
+        let extra = task.log.len().saturating_sub(LOG_KEPT);
+        task.log.drain(..extra);
+    }
     match (known, task.status.as_str()) {
         (Some(i), "cancelled") => drop(tasks.remove(i)),
         (Some(i), _) => tasks[i] = task,
@@ -624,10 +716,11 @@ pub fn remove_task(app: &AppHandle, id: &str) {
 /// Chrome loads an unpacked extension from a folder that has to stay put, and
 /// an installed FLOAT has no such folder to point at. So the files travel in
 /// the program and are written out on request.
-const COMPANION: [(&str, &str); 7] = [
+const COMPANION: [(&str, &str); 8] = [
     ("chrome-extension/manifest.json", include_str!("../../chrome-extension/manifest.json")),
     ("chrome-extension/background.js", include_str!("../../chrome-extension/background.js")),
     ("chrome-extension/content.js", include_str!("../../chrome-extension/content.js")),
+    ("chrome-extension/youtube.js", include_str!("../../chrome-extension/youtube.js")),
     ("chrome-extension/popup.html", include_str!("../../chrome-extension/popup.html")),
     ("chrome-extension/popup.js", include_str!("../../chrome-extension/popup.js")),
     ("chrome-extension/README.md", include_str!("../../chrome-extension/README.md")),
@@ -662,8 +755,8 @@ pub fn init(app: &mut tauri::App) {
     let handle = app.handle().clone();
     // An update brings a newer extension; the browser loads it when it restarts.
     if let Ok(dir) = companion_dir(&handle) {
-        let installed = std::fs::read_to_string(dir.join(COMPANION[0].0));
-        if installed.is_ok_and(|manifest| manifest != COMPANION[0].1) {
+        let is_current = |(name, text): &(&str, &str)| std::fs::read_to_string(dir.join(name)).is_ok_and(|t| t == *text);
+        if dir.join(COMPANION[0].0).is_file() && !COMPANION.iter().all(is_current) {
             if let Err(e) = write_companion(&dir) {
                 crate::elog!("[BRIDGE] couldn't update the extension: {e}");
             }
@@ -741,7 +834,7 @@ pub fn control_chrome_download(app: AppHandle, id: String, action: String) -> Re
         _ => return Err("unknown download action".into()),
     };
     let target = id.parse().map_err(|_| "unknown download")?;
-    enqueue_command(&app, BridgeCommand { target, action: action.into(), position: None });
+    enqueue_command(&app, BridgeCommand { target, action: action.into(), position: None, client: None });
     Ok(())
 }
 
@@ -791,10 +884,29 @@ mod tests {
         assert!(began.is_some() && tasks[0].started_at == began, "an update doesn't restart its clock");
         replace_script_tasks(&mut tasks, vec![AntigravityTaskItem { updated_at: u64::MAX, ..task("build", "running") }]);
         assert!(tasks.len() == 1 && tasks[0].started_at == began, "nor does sending a whole list");
+        let says = |detail: &str| AntigravityTaskItem { detail: Some(detail.into()), ..task("build", "running") };
+        for detail in ["Compiling", "Compiling", "Linking"] {
+            put_task(&mut tasks, says(detail));
+        }
+        let log: Vec<_> = tasks[0].log.iter().map(|l| (l.text.as_str(), l.ended_at.is_some())).collect();
+        assert_eq!(log, [("Compiling", true), ("Linking", false)], "a script's log is what it said");
         put_task(&mut tasks, task("build", "cancelled"));
         assert!(tasks.iter().all(|t| t.id != "build"));
         put_task(&mut tasks, task("never-seen", "cancelled"));
         assert!(tasks.iter().all(|t| t.id != "never-seen"));
+    }
+
+    #[test]
+    fn a_command_goes_to_the_browser_it_is_for() {
+        let command = |action: &str, client: Option<&str>| BridgeCommand { target: 7, action: action.into(), position: None, client: client.map(Into::into) };
+        let state = BridgeState::default();
+        state.commands.0.lock().unwrap().extend([command("mute", Some("edge")), command("pause", Some("chrome")), command("cancel", None)]);
+        let actions = |client: &str| drain_commands(&state, client).into_iter().map(|c| c.action).collect::<Vec<_>>();
+        assert_eq!(actions("chrome"), ["pause", "cancel"]);
+        let (short, here) = (Duration::from_millis(20), AtomicBool::new(false));
+        assert!(wait_commands(&state, "chrome", short, &here).is_empty(), "Edge's stays for Edge");
+        assert!(wait_commands(&state, "edge", short, &AtomicBool::new(true)).is_empty(), "nobody there to take it");
+        assert_eq!(wait_commands(&state, "edge", short, &here)[0].action, "mute");
     }
 
     #[test]

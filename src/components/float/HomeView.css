@@ -46,6 +46,12 @@
   color: var(--text-1);
 }
 
+.home-countdown {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+
 /* The one calm line. */
 .home-line {
   display: flex;

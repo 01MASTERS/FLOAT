@@ -8,35 +8,42 @@ function sequence(seed: number) {
 
 const TILE = { width: 290, height: 260 };
 
-/** One tile of snowflakes as a picture. A whole depth of snow is then a single
+/** One tile of flakes as a picture. A whole depth of snow is then a single
  *  layer the graphics card slides down, however many flakes are in it. */
-function snowTile(flakes: number, small: number, large: number, blur: number, seed: number): string {
+export function dustTile({ specks, small, large, blur, seed, colors }: { specks: number; small: number; large: number; blur: number; seed: number; colors: string[] }): string {
   const next = sequence(seed);
-  const circles = Array.from({ length: flakes }, () => {
+  const circles = Array.from({ length: specks }, (_, i) => {
     const r = small + next() * (large - small);
     // Clear of the edges, where the tile would cut a flake in half.
     const x = r + blur * 2 + next() * (TILE.width - 2 * (r + blur * 2));
     const y = r + blur * 2 + next() * (TILE.height - 2 * (r + blur * 2));
-    return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill-opacity="${(0.45 + next() * 0.55).toFixed(2)}"/>`;
+    return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="${colors[i % colors.length]}" fill-opacity="${(0.45 + next() * 0.55).toFixed(2)}"/>`;
   }).join("");
   const soft = blur ? `<filter id="b" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="${blur}"/></filter>` : "";
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${TILE.width}" height="${TILE.height}">${soft}<g fill="#fff"${blur ? ' filter="url(#b)"' : ""}>${circles}</g></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${TILE.width}" height="${TILE.height}">${soft}<g${blur ? ' filter="url(#b)"' : ""}>${circles}</g></svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
 
-// Smaller, dimmer and slower with distance.
-const DEPTHS = [
-  { name: "far", image: snowTile(30, 0.5, 0.9, 0, 11) },
-  { name: "near", image: snowTile(14, 1, 1.9, 0.3, 47) },
-];
+interface Depth {
+  name: string;
+  image: string;
+}
 
-export const Snowfall: React.FC = () => (
-  <div className="snowfall" aria-hidden="true">
-    {DEPTHS.map((d) => (
+export const Falling: React.FC<{ depths: Depth[]; className?: string }> = ({ depths, className = "" }) => (
+  <div className={`snowfall ${className}`} aria-hidden="true">
+    {depths.map((d) => (
       <span key={d.name} className={d.name} style={{ backgroundImage: d.image }} />
     ))}
   </div>
 );
+
+// Smaller, dimmer and slower with distance.
+const SNOW = [
+  { name: "far", image: dustTile({ specks: 30, small: 0.5, large: 0.9, blur: 0, seed: 11, colors: ["#fff"] }) },
+  { name: "near", image: dustTile({ specks: 14, small: 1, large: 1.9, blur: 0.3, seed: 47, colors: ["#fff"] }) },
+];
+
+export const Snowfall: React.FC = () => <Falling depths={SNOW} />;
 
 // Where the little lights hang on a tree 40 wide and 60 high, base at 0,0.
 const BULBS: [number, number, string][] = [

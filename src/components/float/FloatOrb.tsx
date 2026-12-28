@@ -21,19 +21,15 @@ export interface OrbNotificationState {
   code?: string;
 }
 
-export interface OrbFocusState {
-  status?: "normal" | "active" | "unknown";
-}
-
 interface FloatOrbProps {
   onClick?: () => void;
   media?: MediaSession | null;
   /** A download or task in progress; shown instead of the music. */
   work?: Work | null;
   notification?: OrbNotificationState | null;
-  focus?: OrbFocusState | null;
   isPreviewOpen?: boolean;
   onClosePreview?: () => void;
+  onReplyNotification?: (id: number) => void;
   isQuickActionsOpen?: boolean;
   onCloseQuickActions?: () => void;
   onPrev?: () => void;
@@ -48,9 +44,9 @@ export const FloatOrb: React.FC<FloatOrbProps> = ({
   media,
   work,
   notification,
-  focus,
   isPreviewOpen = false,
   onClosePreview,
+  onReplyNotification,
   isQuickActionsOpen = false,
   onCloseQuickActions,
   onPrev,
@@ -63,7 +59,6 @@ export const FloatOrb: React.FC<FloatOrbProps> = ({
   const isPlaying = hasMedia && !!media?.isPlaying;
   const hasNotification = !!notification?.hasNotification && showPresence;
   const isNotificationNew = hasNotification && !!notification?.isNew;
-  const isFocusActive = focus?.status === "active";
 
   return (
     <div
@@ -91,6 +86,19 @@ export const FloatOrb: React.FC<FloatOrbProps> = ({
               </span>
             </div>
             {notification?.code && <CopyCode key={notification.notificationId} code={notification.code} hidden={!showContent} className="orb-preview-copy" />}
+            {showContent && notification?.canReply && typeof notification.notificationId === "number" && (
+              <button
+                type="button"
+                className="orb-preview-copy"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onReplyNotification?.(notification.notificationId!);
+                }}
+                data-no-drag="true"
+              >
+                Reply
+              </button>
+            )}
             {onClosePreview && (
               <button
                 type="button"
@@ -263,22 +271,6 @@ export const FloatOrb: React.FC<FloatOrbProps> = ({
                   transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
                   className={`orb-notification-dot ${isNotificationNew ? "is-new" : ""}`}
                   aria-label={isNotificationNew ? "FLOAT has a new notification" : "FLOAT has notifications"}
-                />
-              </div>
-            )}
-          </AnimatePresence>
-
-          <AnimatePresence>
-            {isFocusActive && (
-              <div className="orb-focus-slot">
-                <motion.div
-                  key="focus-active"
-                  initial={{ opacity: 0, scale: 0.8 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.8 }}
-                  transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                  className="orb-focus-dot"
-                  aria-label="Windows Focus / quiet mode active"
                 />
               </div>
             )}

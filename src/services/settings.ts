@@ -2,6 +2,7 @@ import { setClipboardHistoryEnabled, setDownloadAlerts, setHideInFullscreen, set
 import { emit, listen } from "@tauri-apps/api/event";
 import { saveToDisk } from "./persist";
 import type { MessageFrequency } from "./hello";
+import type { MediaScope } from "./mediaKind";
 
 export type AnimationIntensity = "subtle" | "balanced" | "expressive";
 export type IdleBehavior = "alwaysOrb" | "remember" | "alwaysPill";
@@ -55,11 +56,13 @@ export interface FloatSettings {
   scrollSkip: boolean;           // sideways scrolling skips tracks, default true
   middleClickPlayPause: boolean; // middle-click on the island plays / pauses, default true
   downloadAlerts: boolean;       // show finished downloads and Nearby Share files, default true
+  mediaScope: MediaScope;        // "all" | "long" | "music": which media the island shows, default "long" (no reels and shorts)
   musicWaves: boolean;           // glowing waves behind the player that move with the music, default true
   idleClock: IdleClock;          // "off" | "time" | "timeDate", default "off"
   singleActivityList: boolean;   // notifications, mail and downloads in one list instead of tabs, default false
   showSeconds: boolean;          // seconds in every clock FLOAT shows, default false
   christmasTheme: boolean;       // snow and small trees from Dec 15 to Jan 1, default true
+  newYearTheme: boolean;         // rockets and fairy lights from Dec 31 to Jan 3, default true
   messageFrequency: MessageFrequency; // "off" | "hello" | "few" | "hourly": how often FLOAT says something, default "few"
   meetingAlerts: boolean;        // show the next meeting in the island 10 min before, default true
   autoUpdateCheck: boolean;      // ask GitHub once a day for a newer version and offer it in the island, default true
@@ -104,11 +107,13 @@ export const DEFAULT_FLOAT_SETTINGS: FloatSettings = {
   scrollSkip: true,
   middleClickPlayPause: true,
   downloadAlerts: true,
+  mediaScope: "long",
   musicWaves: true,
   idleClock: "off",
   singleActivityList: false,
   showSeconds: false,
   christmasTheme: true,
+  newYearTheme: true,
   messageFrequency: "few",
   meetingAlerts: true,
   autoUpdateCheck: true,
@@ -276,11 +281,13 @@ export function loadSettings(): FloatSettings {
       scrollSkip: bool(parsed.scrollSkip, DEFAULT_FLOAT_SETTINGS.scrollSkip),
       middleClickPlayPause: bool(parsed.middleClickPlayPause, DEFAULT_FLOAT_SETTINGS.middleClickPlayPause),
       downloadAlerts: bool(parsed.downloadAlerts, DEFAULT_FLOAT_SETTINGS.downloadAlerts),
+      mediaScope: pick(parsed.mediaScope, ["all", "long", "music"] as const, DEFAULT_FLOAT_SETTINGS.mediaScope),
       musicWaves: bool(parsed.musicWaves, DEFAULT_FLOAT_SETTINGS.musicWaves),
       idleClock: pick(parsed.idleClock, ["off", "time", "timeDate"] as const, DEFAULT_FLOAT_SETTINGS.idleClock),
       singleActivityList: bool(parsed.singleActivityList, DEFAULT_FLOAT_SETTINGS.singleActivityList),
       showSeconds: bool(parsed.showSeconds, DEFAULT_FLOAT_SETTINGS.showSeconds),
       christmasTheme: bool(parsed.christmasTheme, DEFAULT_FLOAT_SETTINGS.christmasTheme),
+      newYearTheme: bool(parsed.newYearTheme, DEFAULT_FLOAT_SETTINGS.newYearTheme),
       messageFrequency: pick(parsed.messageFrequency, ["off", "hello", "few", "hourly"] as const, DEFAULT_FLOAT_SETTINGS.messageFrequency),
       meetingAlerts: bool(parsed.meetingAlerts, DEFAULT_FLOAT_SETTINGS.meetingAlerts),
       autoUpdateCheck: bool(parsed.autoUpdateCheck, DEFAULT_FLOAT_SETTINGS.autoUpdateCheck),

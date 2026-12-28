@@ -13,6 +13,15 @@ let downloadCount = 0;
 
 const isEnabled = async () => (await chrome.storage.local.get("enabled")).enabled !== false;
 
+/** Tells this browser, or this profile of it, from another one that is linked too. */
+const clientId = (async () => {
+  const { client } = await chrome.storage.local.get("client");
+  if (client) return client;
+  const fresh = crypto.randomUUID();
+  await chrome.storage.local.set({ client: fresh });
+  return fresh;
+})();
+
 /** Send something to FLOAT; its answer, or null when FLOAT isn't running. */
 async function bridgePost(path, body) {
   try {
@@ -46,10 +55,12 @@ async function pushMedia() {
   if (!(await isEnabled())) return;
   await tabsReady;
   const sessions = [];
+  const left = [];
   for (const [tabId, snap] of tabMedia) {
     if (snap.hasMedia) sessions.push({ ...snap, tabId });
+    left.push(...(snap.left ?? []));
   }
-  const resp = await bridgePost("/api/media/sync", { sessions });
+  const resp = await bridgePost("/api/media/sync", { client: await clientId, sessions, left });
   if (Array.isArray(resp?.commands)) resp.commands.forEach(handleCommand);
   if (resp && sessions.length > 0) startCommandWait();
 }
@@ -87,7 +98,7 @@ async function startCommandWait() {
   commandLoopRunning = true;
   try {
     while ((tabMedia.size > 0 || downloadCount > 0) && (await isEnabled())) {
-      const data = await bridgePost("/api/commands/wait", {});
+      const data = await bridgePost("/api/commands/wait", { client: await clientId });
       if (!data) break; // FLOAT closed; the next media event or minute check reconnects.
       if (Array.isArray(data.commands)) data.commands.forEach(handleCommand);
     }
@@ -109,10 +120,10 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
       forgetTab(sender.tab.id);
     }
   } else if (msg?.type === "enabled-changed") {
-    isEnabled().then((on) => {
+    isEnabled().then(async (on) => {
       if (on) return syncAll();
       // Turned off: take what this browser showed out of the island.
-      bridgePost("/api/media/sync", { sessions: [] });
+      bridgePost("/api/media/sync", { client: await clientId, sessions: [] });
       bridgePost("/api/downloads/sync", { downloads: [] });
       bridgePost("/api/mail/sync", {});
     });
@@ -246,9 +257,10 @@ chrome.runtime.onStartup.addListener(syncAll);
 // Tabs that were open before the extension was installed or updated have no
 // (or an orphaned) content script yet.
 chrome.runtime.onInstalled.addListener(async () => {
-  const { matches, js } = chrome.runtime.getManifest().content_scripts[0];
-  for (const tab of await chrome.tabs.query({ url: matches })) {
-    chrome.scripting.executeScript({ target: { tabId: tab.id }, files: js }).catch(() => {});
+  for (const { matches, js, world } of chrome.runtime.getManifest().content_scripts) {
+    for (const tab of await chrome.tabs.query({ url: matches })) {
+      chrome.scripting.executeScript({ target: { tabId: tab.id }, files: js, world }).catch(() => {});
+    }
   }
   syncAll();
 });

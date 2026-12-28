@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { ArrowDownToLine, FolderOpen, Pause, Play, Reply, X } from "lucide-react";
+import { ArrowDownToLine, FolderOpen, Pause, Play, Reply, Share2, X } from "lucide-react";
 import {
   ChromeDownloadItem,
   controlChromeDownload,
@@ -13,7 +13,7 @@ import {
   openNotificationApp,
   replyToNotification,
 } from "../../platform";
-import { isDone, PastFileOp, pastTitle } from "../../services/fileHistory";
+import { isDone, PastDownload, PastFileOp, pastTitle } from "../../services/fileHistory";
 import { loadSettings, subscribeToSettings } from "../../services/settings";
 import { CopyCode } from "./CopyCode";
 import { AppIcon, DoneTick, GmailIcon, OriginIcon } from "./AppIcon";
@@ -37,9 +37,11 @@ interface FloatNotificationsViewProps {
   onOpenSettings?: (section?: string) => void;
   /** Open with the reply box of this notification. */
   replyTo?: number | null;
+  /** Open on this tab rather than on what is most pressing. */
+  section?: ActivityTab;
 }
 
-type ActivityTab = "notifs" | "gmail" | "files";
+export type ActivityTab = "notifs" | "gmail" | "files";
 
 function relativeTime(timestamp: number): string {
   const mins = Math.floor(Math.max(0, Date.now() - timestamp) / 60_000);
@@ -275,12 +277,15 @@ export const FloatNotificationsView: React.FC<FloatNotificationsViewProps> = ({
   onDismissMail,
   onOpenSettings,
   replyTo = null,
+  section,
 }) => {
   const mailCount = mail?.unreadCount ?? 0;
   const [single, setSingle] = useState(() => loadSettings().singleActivityList);
   useEffect(() => subscribeToSettings((s) => setSingle(s.singleActivityList)), []);
   const [tab, setTab] = useState<ActivityTab>(() =>
-    replyTo !== null
+    section
+      ? section
+      : replyTo !== null
       ? "notifs"
       : fileOps.length > 0 || chromeDownloads.some((d) => d.state === "in_progress") || (notifications.length === 0 && chromeDownloads.length > 0)
       ? "files"
@@ -402,7 +407,7 @@ export const FloatNotificationsView: React.FC<FloatNotificationsViewProps> = ({
                   onDismiss={() => onDismissMail(entry.msg.id)}
                 />
               ) : "job" in entry ? (
-                <PastJobRow
+                <PastRow
                   key={`h${entry.job.id}`}
                   place={placeOf(i)}
                   job={entry.job}
@@ -461,15 +466,74 @@ const FileJobRow: React.FC<Placed & { op: FileOp }> = ({ place, op }) => {
   );
 };
 
-const DoneLine: React.FC = () => (
+const DoneLine: React.FC<{ label?: string }> = ({ label = "Done" }) => (
   <span className="notif-done">
     <DoneTick blue />
-    Done
+    {label}
   </span>
 );
 
+type PastRowProps = Placed & { exit: RowExit; onDismiss: () => void };
+
+const PastRow: React.FC<PastRowProps & { job: PastFileOp }> = ({ job, ...row }) =>
+  job.download ? <PastDownloadRow download={job.download} at={job.at} {...row} /> : <PastJobRow op={job.op} at={job.at} {...row} />;
+
+/** A download that is over: a click opens it, for as long as it is where it was. */
+const PastDownloadRow: React.FC<PastRowProps & { download: PastDownload; at: number }> = ({ place, download: { name, path, app, nearby, failed }, at, exit, onDismiss }) => {
+  const [gone, setGone] = useState(false);
+  const Icon = nearby ? Share2 : ArrowDownToLine;
+  const open = (reveal: boolean) => openDownload(path, reveal).then((ok) => setGone(!ok));
+  return (
+    <motion.div
+      layout="position"
+      layoutDependency={place}
+      {...listMotion}
+      exit={exit}
+      transition={{ duration: 0.22, ease: listEase }}
+      className="notif-row"
+      onClick={failed ? undefined : () => open(false)}
+      style={failed ? { cursor: "default" } : undefined}
+      title={failed ? undefined : `Open ${name}`}
+    >
+      <OriginIcon app={app} size={28}>
+        <span className="notif-badge-icon download">
+          <Icon size={14} strokeWidth={2.2} />
+        </span>
+      </OriginIcon>
+      <div className="notif-text">
+        <div className="notif-top">
+          <span className="notif-title" title={name}>{name}</span>
+          <span className="notif-meta">{relativeTime(at)}</span>
+        </div>
+        {failed ? (
+          <span className="notif-body">Didn't finish</span>
+        ) : gone ? (
+          <span className="notif-body">It isn't there any more</span>
+        ) : (
+          <span className="notif-actions">
+            <DoneLine label={nearby ? "Received" : "Downloaded"} />
+            <button
+              type="button"
+              className="notif-reply-open"
+              onClick={(e) => {
+                e.stopPropagation();
+                open(true);
+              }}
+              data-no-drag="true"
+            >
+              <FolderOpen size={12} strokeWidth={2.4} />
+              Show in folder
+            </button>
+          </span>
+        )}
+      </div>
+      <DismissButton label={`Clear "${name}"`} title="Clear" onDismiss={onDismiss} />
+    </motion.div>
+  );
+};
+
 /** A job that is over. It can't be opened: Windows only names its folders. */
-const PastJobRow: React.FC<Placed & { job: PastFileOp; exit: RowExit; onDismiss: () => void }> = ({ place, job: { op, at }, exit, onDismiss }) => {
+const PastJobRow: React.FC<PastRowProps & { op: FileOp; at: number }> = ({ place, op, at, exit, onDismiss }) => {
   const Icon = FILE_OP_ICONS[op.kind];
   const title = pastTitle(op);
   // Cancelled, or too quick to be seen finishing: there is no telling which.

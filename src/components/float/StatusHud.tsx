@@ -1,16 +1,17 @@
 import React from "react";
-import { AntigravityTaskActivity, BatteryActivity, ChromeDownloadActivity, DownloadActivity, FileOpActivity, GmailActivity, StatusActivity } from "../../activities/types";
+import { AntigravityTaskActivity, BatteryActivity, CatchUpActivity, ChromeDownloadActivity, DownloadActivity, FileOpActivity, GmailActivity, StatusActivity } from "../../activities/types";
 import { TimerIcon } from "./Timer";
 import { TrayIcon } from "./Shelf";
 import { formatTimer } from "../../activities/timerStore";
-import { AlertCircle, Archive, ArrowDownToLine, Bluetooth, Copy, FolderInput, FolderOpen, Headphones, Mic, MicOff, Moon, Pause, Phone, Play, ScanText, Share2, PackageOpen, Speaker, Sun, Trash2, Zap } from "lucide-react";
+import { AlertCircle, Archive, ArrowDownToLine, Bell, Bluetooth, Copy, FolderInput, FolderOpen, Headphones, Mic, MicOff, Pause, Phone, Play, ScanText, Share2, PackageOpen, Speaker, Sun, Trash2, Zap } from "lucide-react";
 import { HolidayIcon } from "./HolidayIcon";
 import { Letters } from "./Letters";
 import { say } from "../../services/messages";
 import { controlChromeDownload, openBrowserUrl, openDownload } from "../../platform";
 import { AppIcon, DoneTick, GmailIcon, OriginIcon } from "./AppIcon";
 import { CopyCode } from "./CopyCode";
-import { agentOf, AgentPet } from "./AgentMark";
+import { AGENT_NAME, AgentIcon, agentOf, AgentPet } from "./AgentMark";
+import type { CatchUpItem } from "../../services/catchUp";
 import { Elapsed } from "./Elapsed";
 import "./StatusHud.css";
 
@@ -38,8 +39,8 @@ function isHeadphoneDevice(name: string): boolean {
   return /headphone|headset|earphone|airpod|buds|wh-|wf-|freebuds|galaxy/i.test(name);
 }
 
-/** Brief system-status live activities: charging, low battery, camera/mic, audio/Bluetooth, Focus. */
-export const StatusHud: React.FC<{ activity: StatusActivity }> = ({ activity }) => {
+/** Brief system-status live activities: charging, low battery, camera/mic, audio/Bluetooth. */
+export const StatusHud: React.FC<{ activity: StatusActivity; onOpenNews: (where: CatchUpItem["where"]) => void }> = ({ activity, onOpenNews }) => {
   switch (activity.kind) {
     case "battery":
       return <BatteryHud activity={activity} />;
@@ -151,6 +152,8 @@ export const StatusHud: React.FC<{ activity: StatusActivity }> = ({ activity }) 
           <Letters text={activity.text} className="greeting-text" />
         </div>
       );
+    case "catchUp":
+      return <CatchUpHud activity={activity} onOpen={onOpenNews} />;
     case "textCopied":
       return (
         <div className="status-hud">
@@ -176,14 +179,6 @@ export const StatusHud: React.FC<{ activity: StatusActivity }> = ({ activity }) 
             <Phone size={11} fill="currentColor" strokeWidth={0} />
             Incoming call
           </span>
-        </div>
-      );
-    case "focus":
-      return (
-        <div className="status-hud">
-          <Moon className="status-hud-icon focus" fill="currentColor" strokeWidth={0} />
-          <span className="status-hud-label">Focus</span>
-          <span className="status-hud-detail">{activity.active ? "On" : "Off"}</span>
         </div>
       );
   }
@@ -287,6 +282,37 @@ const FileOpHud: React.FC<{ activity: FileOpActivity }> = ({ activity: { op, oth
   );
 };
 
+const NewsIcon: React.FC<{ item: CatchUpItem }> = ({ item }) => {
+  if (item.taskId) return <AgentIcon agent={agentOf(item.taskId)} size={15} />;
+  if (item.from) return <AppIcon appId={item.from.appId} appName={item.from.appName} iconUrl={item.from.iconUrl} size={17} />;
+  if (item.where === "gmail") return <GmailIcon size={16} />;
+  const Icon = item.where === "files" ? ArrowDownToLine : Bell;
+  return <Icon className="status-hud-icon download" strokeWidth={2.2} />;
+};
+
+/** What you missed: a click on one shows it. */
+const CatchUpHud: React.FC<{ activity: CatchUpActivity; onOpen: (where: CatchUpItem["where"]) => void }> = ({ activity, onOpen }) => (
+  <div className="status-hud catch-up-hud">
+    {activity.items.map((item) => (
+      <button
+        key={item.text}
+        type="button"
+        className="catch-up-item"
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpen(item.where);
+        }}
+        data-no-drag="true"
+        title={item.text}
+      >
+        <NewsIcon item={item} />
+        <span className="catch-up-text">{item.text}</span>
+      </button>
+    ))}
+    {activity.more > 0 && <span className="status-hud-sublabel">+{activity.more}</span>}
+  </div>
+);
+
 const GmailHud: React.FC<{ activity: GmailActivity }> = ({ activity }) => (
   <div
     className="status-hud status-hud-click"
@@ -312,7 +338,8 @@ const AntigravityTaskHud: React.FC<{ activity: AntigravityTaskActivity }> = ({ a
   const completed = activity.steps.filter((s) => s.status === "completed").length;
   const count = `${completed}/${activity.steps.length}`;
   const done = activity.status === "done";
-  const leftOpen = done && completed < activity.steps.length;
+  // A step it never ticked off isn't one to boast about.
+  const ticked = completed === activity.steps.length ? completed : 0;
   const failed = activity.status === "failed";
   const agent = agentOf(activity.taskId);
   const elapsedMs = activity.startedAt === null ? 0 : (activity.endedAt ?? Date.now()) - activity.startedAt;
@@ -328,7 +355,7 @@ const AntigravityTaskHud: React.FC<{ activity: AntigravityTaskActivity }> = ({ a
             {activity.title}
           </span>
           <span className="status-hud-sublabel">
-            {leftOpen ? `Your turn · ${count}` : done ? say.done({ elapsedMs, steps: activity.steps.length }, seed) : failed ? say.failed(seed) : activity.steps.length > 0 ? `${count}${doing ? ` · ${doing.title}` : ""}` : pct != null ? `${pct}%` : activity.detail || say.working(agent, elapsedMs, seed)}
+            {activity.starting ? `${AGENT_NAME[agent]} started` : activity.question ? `Your turn: ${activity.question}` : done ? say.done({ elapsedMs, steps: ticked }, seed) : failed ? say.failed(seed) : activity.steps.length > 0 ? `${count}${doing ? ` · ${doing.title}` : ""}` : pct != null ? `${pct}%` : activity.detail || say.working(agent, elapsedMs, seed)}
           </span>
         </div>
         {!done && !failed && pct != null && (

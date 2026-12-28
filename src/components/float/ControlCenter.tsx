@@ -8,7 +8,6 @@ import {
   subscribeToAudioDevice,
   subscribeToBrightness,
   getVolume,
-  openSettingsPage,
   PowerPayload,
   setRadio,
   setVolume,
@@ -21,7 +20,7 @@ import { useConnectivity } from "./useConnectivity";
 import { SunIcon } from "./StatusHud";
 import { BluetoothList, SoundView, WifiList } from "./NetworkLists";
 import { StatsStrip } from "./Widgets";
-import { Bluetooth, ChevronRight, Moon, Settings, Volume2, VolumeX } from "lucide-react";
+import { BatteryCharging, BatteryMedium, Bluetooth, ChevronRight, Settings, Volume2, VolumeX } from "lucide-react";
 import "./ControlCenter.css";
 
 /* ---- Icons ---------------------------------------------------------------- */
@@ -45,8 +44,6 @@ const BluetoothIcon: React.FC = () => <Bluetooth className="cc-icon" strokeWidth
 
 const SpeakerIcon: React.FC<{ muted: boolean }> = ({ muted }) =>
   muted ? <VolumeX className="cc-icon" strokeWidth={2.2} /> : <Volume2 className="cc-icon" strokeWidth={2.2} />;
-
-const MoonIcon: React.FC = () => <Moon className="cc-icon" fill="currentColor" strokeWidth={0} />;
 
 /* ---- Radio toggling --------------------------------------------------------- */
 
@@ -116,8 +113,7 @@ const ListLink: React.FC<{ label: string; onOpen: () => void }> = ({ label, onOp
   </button>
 );
 
-export const ControlsView: React.FC<{ focusActive: boolean; onPeek: (peeking: boolean) => void; onOpenSettings: () => void }> = ({
-  focusActive,
+export const ControlsView: React.FC<{ onPeek: (peeking: boolean) => void; onOpenSettings: () => void }> = ({
   onPeek,
   onOpenSettings,
 }) => {
@@ -287,41 +283,31 @@ export const ControlsView: React.FC<{ focusActive: boolean; onPeek: (peeking: bo
             </div>
           </div>
         )}
-        <div className="cc-card-row">
+        {/* Without a battery the gear stands alone, with no card around it. */}
+        <div className={`cc-card-head ${power ? "cc-card cc-battery" : ""}`}>
           {power && (
-            <div className="cc-card cc-mini">
-              <span className="cc-mini-value">{power.percent}%</span>
-              <span className="cc-card-caption">{power.charging ? "Charging" : "Battery"}</span>
-            </div>
+            <>
+              <span className={`cc-badge ${power.charging ? "charging" : ""}`}>
+                {power.charging ? <BatteryCharging className="cc-icon" strokeWidth={2.2} /> : <BatteryMedium className="cc-icon" strokeWidth={2.2} />}
+              </span>
+              <div className="cc-card-title">
+                <span>{power.percent}%</span>
+                <span className="cc-card-caption">{power.charging ? "Charging" : "Battery"}</span>
+              </div>
+            </>
           )}
           <button
             type="button"
-            className={`cc-card cc-mini cc-mini-button ${focusActive ? "on" : ""}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              openSettingsPage("quiethours");
-            }}
-            data-no-drag="true"
-            title="Windows doesn't let apps change Focus; opens its settings"
-          >
-            <span className="cc-mini-value">
-              <MoonIcon /> Focus
-            </span>
-            <span className="cc-card-caption">{focusActive ? "On" : "Off"}</span>
-          </button>
-          <button
-            type="button"
-            className="cc-card cc-mini cc-mini-button"
+            className="cc-badge cc-gear"
             onClick={(e) => {
               e.stopPropagation();
               onOpenSettings();
             }}
             data-no-drag="true"
+            aria-label="FLOAT settings"
+            title="Settings"
           >
-            <span className="cc-mini-value">
-              <Settings className="cc-icon" strokeWidth={2.2} /> FLOAT
-            </span>
-            <span className="cc-card-caption">Settings</span>
+            <Settings className="cc-icon" strokeWidth={2} />
           </button>
         </div>
       </div>

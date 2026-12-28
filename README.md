@@ -40,7 +40,7 @@ Rest the pointer on the island to open it, or press <kbd>Ctrl</kbd>+<kbd>Alt</kb
 
 <img src="assets/screenshots/panel-agents.png" width="720" alt="The Agents tab: Claude's checklist with a pixel pet walking along the progress bar">
 
-Claude Code and Antigravity show up on their own, with nothing to set up: the checklist, what they're doing now, how long it has taken and the tokens used. Each has its own colours and a little pet that walks along as steps get done. Your own builds can report in with [one script](scripts/float-task.ps1).
+Claude Code and Antigravity show up on their own, with nothing to set up: the checklist, what they're doing now with a log of every step, how long it has taken and the tokens used. Each has its own colours and a little pet that walks along as steps get done. Your own builds can report in with [one script](scripts/float-task.ps1).
 
 ### Everything that needs a look, in one place
 
@@ -78,13 +78,13 @@ There's more: drop files on the island to park them in the **Tray**, copy text o
 |:---:|:---:|
 | <img src="assets/screenshots/first-run.png" alt="Nice to meet you, Alex"><br>It asks your name | <img src="assets/screenshots/christmas.png" alt="Home on Christmas Eve, with snow and three small trees"><br>It knows its holidays |
 
-FLOAT says hello when you come back and drops a line that fits the moment: a meeting coming up, a long evening, an empty to-do list. **Settings › Appearance** sets how often, down to never.
+FLOAT says hello when you come back, or tells you in one line what you missed, and drops a line that fits the moment: a meeting coming up, a long evening, an empty to-do list. **Settings › Appearance** sets how often, down to never.
 
 ### Make it yours
 
 <img src="assets/screenshots/settings.png" width="720" alt="The Settings window on Live Status">
 
-A pill or a notch. Black, or glass that blurs what's behind it. Docked at the top or floating anywhere. Calm or bouncy. **Settings › Live Status** shows what every feature is doing, and plays samples so you can see each one.
+A pill or a notch. Black, or glass that blurs what's behind it. Docked at the top or floating anywhere. Calm or bouncy. **Settings › Live Status** shows what every feature is doing, and plays samples so you can see each one. **Settings › Performance** draws how much memory FLOAT uses.
 
 ## Shortcuts
 
@@ -135,7 +135,7 @@ npm run tauri dev
 |:--|:--|
 | Build the setup program | `npm run tauri build -- --bundles nsis` |
 | Run the native tests | `cargo test` in `src-tauri` |
-| Run the message, holiday and file history tests | `node --test scripts/hello.test.mjs scripts/holidays.test.mjs scripts/file-history.test.mjs` |
+| Run the TypeScript tests (Node.js 22+) | `node --test "scripts/*.test.mjs"` |
 | Build the MSIX package | `.\scripts\package-msix.ps1` |
 
 FLOAT is a [Tauri 2](https://tauri.app) app: the island is React and TypeScript in [`src`](src), and everything that touches Windows is Rust in [`src-tauri/src`](src-tauri/src). The [developer guide](docs/DEVELOPMENT.md) goes deeper, and [CONTRIBUTING.md](CONTRIBUTING.md) explains how to send a change.

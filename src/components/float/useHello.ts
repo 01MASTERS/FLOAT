@@ -20,6 +20,8 @@ const PRESENT_MS = 60_000;
 const AWAY_MS = 60 * 60_000;
 /** Gone this long counts as a break from sitting. */
 const BREAK_MS = 10 * 60_000;
+/** What you missed was said this recently: welcome enough. */
+const CAUGHT_UP_MS = 60_000;
 const WEATHER_FRESH_MS = 2 * 60 * 60_000;
 const RECENT_MAX = 12;
 
@@ -46,6 +48,8 @@ interface Around {
   artist: string | null;
   /** The open panel would hide the message. */
   panelOpen: boolean;
+  /** When the island last told you what you missed (Unix ms). */
+  caughtUpAt: number;
   /** Camera or microphone in use: probably a call. */
   onCall: boolean;
 }
@@ -116,11 +120,12 @@ export function useHello(show: (activity: Activity, lifetimeMs: number) => void,
     if (!started.current || (awayMs !== null && awayMs >= AWAY_MS)) owed.current = { awayMs };
     started.current = true;
 
-    const { panelOpen, onCall } = latest.current;
+    const { panelOpen, onCall, caughtUpAt } = latest.current;
     if (panelOpen) return;
     if (owed.current || holidayDue(now)) {
       const away = owed.current?.awayMs ?? null;
       owed.current = null;
+      if (now.getTime() - caughtUpAt < CAUGHT_UP_MS && !holidayDue(now)) return;
       markGreeted(now);
       speak("hello", away);
     } else if (!onCall && now.getTime() - read<number>(KEYS.said, 0) >= EVERY_MS[loadSettings().messageFrequency]) {

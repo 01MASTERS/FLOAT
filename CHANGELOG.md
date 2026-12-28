@@ -1,5 +1,25 @@
 # Changelog
 
+## 3.5.0
+
+- **Media that means it.** A YouTube video that plays because the pointer is over it no longer counts, not even with its sound on, and nor do Netflix's and Twitch's own previews. Leaving a video, closing the tab or closing the browser takes it off the island at once; a web video left paused goes after 10 minutes. An ad no longer shows up as a second source.
+- **You choose which media shows.** Settings › Island › Media: everything, or music, videos and live streams without Reels, TikTok, X and Shorts (the default), or only music.
+- **Live or not, for certain.** On YouTube FLOAT asks the player itself, so a stream says LIVE from its first second and a normal video never does. The live edge is exact, and a stream that can't be wound back has no scrubber.
+- **Two browsers at once.** Two linked browsers, or two Chrome profiles, no longer wipe each other's tabs.
+- **What the agent is doing.** The Agents tab has a line for what Claude or Antigravity does this very moment, and a log of everything since your request: commands, files, searches, tools and what it said, with how long each took and what failed. Your own builds have one too.
+- **No more "done" at halfway.** An agent that ends its turn while a build or test still runs is shown waiting for it. One that asks you something says "Your turn" with the question. Otherwise finished is finished: the bar is full, and steps it never ticked off are dimmed. An API error counts as failed.
+- **Downloads are remembered.** Finished downloads and Nearby Share files stay under Activity with Show in folder; a click opens them.
+- **Reminders of tray programs stay.** Windows shows a tray program's balloon tip once and forgets it. FLOAT now keeps it under Activity until you clear it or FLOAT closes.
+- **Reply from the orb.** The popup that opens from the orb has the Reply button too, and a message with a code can be answered as well as copied.
+- **Notifications appear faster**, in about a quarter of a second instead of up to one and a half.
+- **New Year.** From December 31 to January 3: slow fireworks over a city on Home, fairy lights along the island and a countdown on the last day. See it any time with Settings › Appearance › New Year fireworks › Show now.
+- **Catch-up.** Back at the PC after five minutes, or out of full screen or the lock screen, the island says in one line what you missed: "Claude finished, 3 from WhatsApp, 1 download". Click one to see it. Nothing happened, nothing said.
+- **It has started.** A popup when Claude, Antigravity or one of your builds starts, as there was for the end.
+- **How light is it?** Settings › Performance draws FLOAT's own memory over the last 1, 6 or 24 hours, counted as Task Manager does.
+- **Controls.** FLOAT's settings are behind a small gear beside the battery, and the Focus tile is gone, as are the Focus popup and the dot on the orb.
+- **Settings has one close button**, the red one.
+- **For the browser extension**, restart the browser once after updating (or press reload on FLOAT Companion in `chrome://extensions`): most of the media fixes are in it.
+
 ## 3.4.1
 
 - **A sign that an update is out.** Next to the once-a-day offer, a small blue arrow stays on the resting island and in the panel's top bar until you update. Click the one in the panel to update. Later only puts the offer away.

@@ -55,7 +55,6 @@ FLOAT/
 │   │   ├── brightness.rs   # Built-in display brightness via WMI (poll + set)
 │   │   ├── clipboard.rs    # In-memory clipboard history (text + images)
 │   │   ├── connectivity.rs # Wi-Fi / Bluetooth radios, SSID, connected devices
-│   │   ├── focus.rs        # Focus Assist status command
 │   │   ├── lyrics.rs       # LRCLIB synced lyrics (opt-in network)
 │   │   ├── lib.rs          # Plugin, command and module wiring
 │   │   ├── main.rs         # Application binary entry point
@@ -67,6 +66,7 @@ FLOAT/
 │   │   ├── tray.rs         # Tray icon, global hotkey, island commands
 │   │   ├── visualizer.rs   # WASAPI loopback capture -> 3-band audio levels
 │   │   ├── volume.rs       # System volume via Core Audio
+│   │   ├── walread.rs      # Rows from a SQLite log, for notifications Windows deletes at once
 │   │   ├── weather.rs      # Open-Meteo current weather (opt-in network)
 │   │   └── window.rs       # Fixed click-through window, hit testing, fullscreen hide, position memory
 │   ├── Cargo.toml          # Rust dependencies & crate metadata
@@ -232,7 +232,6 @@ Controls resolve the target session by `SourceAppUserModelId` (win-gsmtc session
 - Native window dragging uses Tauri's `startDragging()` from the frontend.
 
 ### System Commands
-- `get_focus_presence()`: Current Focus Assist status (`normal` / `active` / `unknown`).
 - `get_autostart()` / `set_autostart(enabled: bool)`: Launch at startup; `set_autostart` returns the resulting state.
 - `get_hotkey()`: The global hotkey that was registered, or `null`.
 - `get_app_icon(app_id: String)`: The app's icon as base64 PNG, or `null`. Rendered through `shell:AppsFolder`, so it works for Win32 and packaged apps.
@@ -252,13 +251,14 @@ Controls resolve the target session by `SourceAppUserModelId` (win-gsmtc session
 - `open_settings_page(page)`: Opens an allowlisted `ms-settings:` page.
 - `get_shelf()`, `add_to_shelf(paths)`, `remove_from_shelf(path)`, `clear_shelf()`, `open_shelf_item(path, reveal)`, `get_shelf_thumbnail(path)`, `shelf_drag_icon(path)`: File shelf. Only paths already on the shelf can be opened or rendered; dragging out uses `tauri-plugin-drag`.
 - `get_clipboard_history()`, `copy_clipboard_entry(id)`, `remove_clipboard_entry(id)`, `clear_clipboard_history()`, `set_clipboard_history_enabled(enabled)`: Clipboard history.
+- `memory_use()`: What FLOAT and its web engine use now, and a day of samples (`memory.rs`, one every 30 s, in memory only).
 - `get_lyrics(title, artist, album?, duration?)`: Synced lyric lines from LRCLIB, cached per track. Call only when the user has enabled Synced Lyrics.
 
 ### Events (Rust → Frontend)
 - `multi-session-changed`, `session-position-changed`: Media state.
 - `notification-presence`: Notification added / removed / seeded.
-- `focus-presence`: Focus Assist status changed (polled every ~500 ms).
 - `island-hover`: `{ inside: bool }` when the cursor enters or leaves the hit regions.
+- `island-back`: Unix ms since when the user couldn't see the island, once they are back (`Presence` in `window.rs`). `FloatShell` answers with the Catch-up line (`services/catchUp.ts`).
 - `island-command`: `"open"` or `"toggle"`, from the tray, hotkey or a second launch.
 - `autostart-changed`: Launch-at-startup state changed (e.g. from the tray).
 - `audio-levels`: `{ levels: [low, mid, high], silent }` at ~30 Hz while the visualizer is active.

@@ -116,6 +116,11 @@ export async function subscribeToIslandPeek(callback: (atEdge: boolean) => void)
   return await listen<boolean>("island-peek", (e) => callback(e.payload));
 }
 
+/** You are back at the PC, or out of full screen; the payload is since when (Unix ms) you couldn't see the island. */
+export async function subscribeToIslandBack(callback: (since: number) => void): Promise<UnlistenFn> {
+  return await listen<number>("island-back", (e) => callback(e.payload));
+}
+
 /** Fires when the island window gains or loses keyboard focus. */
 export async function subscribeToWindowFocus(
   callback: (focused: boolean) => void
@@ -405,11 +410,14 @@ export async function setDownloadAlerts(enabled: boolean): Promise<void> {
   }
 }
 
-export async function openDownload(path: string, reveal = false): Promise<void> {
+/** False when it is gone, or was never a download. */
+export async function openDownload(path: string, reveal = false): Promise<boolean> {
   try {
     await invoke("open_download", { path, reveal });
+    return true;
   } catch (e) {
     console.error("openDownload failed:", e);
+    return false;
   }
 }
 
@@ -806,6 +814,17 @@ export async function pairBluetooth(id: string): Promise<BluetoothDeviceInfo[]> 
   return await invoke<BluetoothDeviceInfo[]>("bluetooth_pair", { id });
 }
 
+export interface MemoryUse {
+  /** [Unix ms, bytes], oldest first: up to a day, since FLOAT started. */
+  samples: [number, number][];
+  now: number;
+}
+
+/** What FLOAT and its web engine take up, as Task Manager counts it. */
+export async function getMemoryUse(): Promise<MemoryUse> {
+  return await invoke<MemoryUse>("memory_use");
+}
+
 /** Ms since the mouse or keyboard was last used; null while the PC is locked. */
 export async function getUserIdle(): Promise<number | null> {
   try {
@@ -819,7 +838,6 @@ export type SettingsPage =
   | "network-wifi"
   | "bluetooth"
   | "sound"
-  | "quiethours"
   | "batterysaver"
   | "notifications"
   // Which apps may read notifications.
@@ -1292,26 +1310,6 @@ export async function getActiveNotifications(): Promise<NotificationItem[]> {
   }
 }
 
-export interface FocusPresencePayload {
-  status: "normal" | "active" | "unknown";
-}
-
-export async function subscribeToFocusPresence(
-  callback: (payload: FocusPresencePayload) => void
-): Promise<UnlistenFn> {
-  return await listen<FocusPresencePayload>("focus-presence", (event) => {
-    callback(event.payload);
-  });
-}
-
-export async function getFocusPresence(): Promise<FocusPresencePayload> {
-  try {
-    return await invoke<FocusPresencePayload>("get_focus_presence");
-  } catch {
-    return { status: "unknown" };
-  }
-}
-
 export async function getMultiSessionState(): Promise<MultiSessionState> {
   try {
     return await invoke<MultiSessionState>("get_multi_session_state");
@@ -1422,6 +1420,10 @@ export interface AntigravityTaskItem {
   detail: string | null;
   /** The agent's own checklist; empty when it keeps none. */
   steps: TaskStep[];
+  /** What it has been doing, oldest first. */
+  log?: LogLine[];
+  /** It ended its turn with this question for you. */
+  question?: string | null;
   /** When you asked for it, in Unix ms. */
   startedAt: number | null;
   /** Tokens read and written since then, without what came from the cache. */
@@ -1433,7 +1435,19 @@ export interface AntigravityTaskItem {
 
 export interface TaskStep {
   title: string;
-  status: "pending" | "in_progress" | "completed";
+  /** Skipped: the agent finished without ticking it off. */
+  status: "pending" | "in_progress" | "completed" | "skipped";
+}
+
+/** One thing an agent did, or said. */
+export interface LogLine {
+  /** Unix ms. */
+  at: number;
+  kind: "say" | "run" | "read" | "edit" | "search" | "web" | "agent" | "ask" | "tool";
+  text: string;
+  /** Null while it is still going. */
+  endedAt: number | null;
+  failed: boolean;
 }
 
 export async function getBridgeInfo(): Promise<BridgeInfo | null> {

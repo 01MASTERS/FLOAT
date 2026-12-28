@@ -1,16 +1,24 @@
 import type { FileOp } from "../platform";
 
-/** File jobs that are over, newest first, for the Activity tab. Kept on this PC. */
-export interface PastFileOp {
-  id: string;
-  op: FileOp;
-  at: number;
+/** A download that is over. */
+export interface PastDownload {
+  name: string;
+  path: string;
+  /** The browser, as a path. */
+  app: string | null;
+  nearby: boolean;
+  failed: boolean;
 }
+
+/** File jobs and downloads that are over, newest first, for the Activity tab. Kept on this PC. */
+export type PastFileOp = { id: string; at: number } & ({ op: FileOp; download?: undefined } | { op?: undefined; download: PastDownload });
 
 const KEY = "float_file_history";
 const MAX = 50;
 // Windows closes a progress window without a last word: this far along, it finished.
 const DONE_PERCENT = 95;
+// The browser and the Downloads folder both report a file, seconds apart.
+const SAME_DOWNLOAD_MS = 60_000;
 
 export const isDone = (op: FileOp) => (op.percent ?? 0) >= DONE_PERCENT;
 
@@ -42,6 +50,14 @@ function save(history: PastFileOp[]): PastFileOp[] {
 
 export const addToFileHistory = (ops: FileOp[], at = Date.now()) =>
   save([...ops.map((op) => ({ id: `${at}:${op.id}`, op, at })), ...loadFileHistory()].slice(0, MAX));
+
+export function addDownloadToHistory(download: PastDownload, at = Date.now()): PastFileOp[] {
+  const same = (past: PastFileOp) => past.download?.path === download.path && at - past.at < SAME_DOWNLOAD_MS;
+  const history = loadFileHistory();
+  const told = history.find(same)?.download;
+  const entry = { id: `${at}:${download.path}`, at, download: { ...download, app: download.app ?? told?.app ?? null, nearby: download.nearby || !!told?.nearby } };
+  return save([entry, ...history.filter((past) => !same(past))].slice(0, MAX));
+}
 
 export const removeFromFileHistory = (id: string) => save(loadFileHistory().filter((past) => past.id !== id));
 

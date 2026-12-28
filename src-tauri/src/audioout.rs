@@ -135,7 +135,7 @@ pub struct MixerApp {
 }
 
 /// "Google Chrome" for ...\\chrome.exe: the description in the program, or its file name.
-fn program_name(path: &str) -> String {
+pub fn program_name(path: &str) -> String {
     static NAMES: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
     /// PKEY_FileDescription
     const DESCRIPTION: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x0cef7d53_fa64_11d1_a203_0000f81fedee), pid: 3 };

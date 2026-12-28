@@ -76,10 +76,6 @@
   color: #ff9f0a;
 }
 
-.status-hud-icon.focus {
-  color: #a78bfa;
-}
-
 .status-hud-dot {
   width: 8px;
   height: 8px;
@@ -428,6 +424,44 @@
 }
 
 /* A hello, written letter by letter. */
+/* What you missed, one after the other. */
+.catch-up-hud {
+  justify-content: center;
+  gap: 4px;
+}
+
+.catch-up-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 13px;
+  background: none;
+  color: var(--text-1);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.catch-up-item > :first-child {
+  flex-shrink: 0;
+}
+
+.catch-up-item:hover {
+  background: var(--fill-2);
+}
+
+.catch-up-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .greeting-hud {
   justify-content: center;
 }

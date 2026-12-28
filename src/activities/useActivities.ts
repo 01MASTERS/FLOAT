@@ -10,7 +10,7 @@ interface TransientTimer {
 
 /** Messages wait for their turn under a banner that outranks them. Everything
  *  else is only news for a moment, seen or not. */
-const WAITS_TO_BE_SEEN: ReadonlySet<ActivityKind> = new Set(["notification", "gmail"]);
+const WAITS_TO_BE_SEEN: ReadonlySet<ActivityKind> = new Set(["notification", "gmail", "catchUp"]);
 
 /**
  * Owns the island's activity stack.

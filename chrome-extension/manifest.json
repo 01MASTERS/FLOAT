@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "FLOAT Companion",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxqv0Tr29Y3zReKQihws2HPrAqs20Ej6ApbLrkzWYj8qrU4qHYYDQYs/dFmY2T2vFOc5mMygwNJhrxGwuUarasG4AKda+cRZTdcNrLviiqlflXK0fTumvkIaijJ85LKBlIP2EFjPxExwQC9kWBqe/ch/lu1xe8kO6SwdfWGaJGfcIRNAFreIjr33Si5ua4t3l0ORav1Qnt/jRaTNIOtWyDHA/g6fGl/G8CEGDM57wp4pNpWEnbcNFgNwpOYFOzP96Ly3CQPbJUWLu8ipJUiw4GqhwDiibUvQt8UthdDzWRENe/iJGmxUzYUpF2kWVjlpKhQnFrs2wtldCz2v+JZ17EwIDAQAB",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "minimum_chrome_version": "116",
   "description": "Links this browser to FLOAT on your PC: media tabs, live streams, downloads and new Gmail.",
   "permissions": ["tabs", "downloads", "storage", "alarms", "scripting"],
@@ -37,6 +37,17 @@
         "content.js"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://music.youtube.com/*"
+      ],
+      "js": [
+        "youtube.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
     }
   ],
   "action": {

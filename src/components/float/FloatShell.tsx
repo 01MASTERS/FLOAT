@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { motion, LayoutGroup, AnimatePresence } from "framer-motion";
 import { FloatPill } from "./FloatPill";
 import { FloatSurface, SurfaceRequest, SurfaceTab } from "./FloatSurface";
-import { FloatOrb, OrbNotificationState, OrbFocusState } from "./FloatOrb";
+import { FloatOrb, OrbNotificationState } from "./FloatOrb";
+import { AGENT_NAME, agentOf } from "./AgentMark";
 import { SplitBubble } from "./SplitBubble";
 import { useAlbumArt } from "./useAlbumArt";
 import { useArtColor } from "./useArtColor";
@@ -17,14 +18,12 @@ import {
   clearAllNotifications,
   openNotificationApp,
   getActiveNotifications,
-  subscribeToFocusPresence,
-  getFocusPresence,
-  FocusPresencePayload,
   setHitRegions,
   setAutoHideTrigger,
   setLowMemory,
   subscribeToIslandHover,
   subscribeToIslandPeek,
+  subscribeToIslandBack,
   subscribeToWindowFocus,
   subscribeToIslandCommand,
   changeVolume,
@@ -81,11 +80,14 @@ import { MicOff } from "lucide-react";
 import { playChime } from "./Timer";
 import { shelf } from "./Shelf";
 import { islandPath } from "../../island/shape";
-import { isChristmasTime } from "../../services/messages";
+import { seasonOn } from "../../services/messages";
+import { showsMedia } from "../../services/mediaKind";
+import { catchUp, CatchUpItem } from "../../services/catchUp";
 import { useHello } from "./useHello";
-import { addToFileHistory, clearFileHistory, isDone, loadFileHistory, removeFromFileHistory } from "../../services/fileHistory";
-import { playDemosOnRequest } from "../../services/demo";
+import { addDownloadToHistory, addToFileHistory, clearFileHistory, isDone, loadFileHistory, PastDownload, removeFromFileHistory } from "../../services/fileHistory";
+import { DRESS_UP, playDemosOnRequest } from "../../services/demo";
 import { SnowCap, Snowfall } from "./Winter";
+import { GoldDust, LightString } from "./NewYear";
 import { isSetupStepDone, SETUP_CHECK_MS, SETUP_STEPS, setupStep } from "./SetupSteps";
 import { shouldShowWelcome } from "./Welcome";
 import { loadUpdateCheck, pendingUpdate, saveUpdateCheck } from "../../services/updates";
@@ -117,12 +119,19 @@ const EAR_SIZE = 7;
 const FLOATING_IDLE_WIDTH = 150;
 // Room for the Christmas tree, and for seconds beside the unread dot.
 const TREE_WIDTH = 20;
+// How long Settings shows the New Year theme.
+const DRESSED_UP_MS = 45_000;
 const SECONDS_WIDTH = 14;
 const FLOATING_IDLE_HEIGHT = 36;
 // The detached pill (default shape) docks a few px below the screen edge,
 // like the Dynamic Island on iPhone and the new MacBook Pro.
 const PILL_DOCK_TOP = 6;
 const SURFACE_WIDTH = 580;
+
+/** What the island and the orb show of a notification. */
+const noticeOf = ({ id, appId, appName, iconUrl, title, body, launchArgs, canReply, code }: NotificationItem, isNew: boolean): OrbNotificationState => ({
+  hasNotification: true, isNew, notificationId: id, appId, appName, iconUrl, title, body, launchArgs, canReply, code,
+});
 const MAIL_CLEARED_KEY = "float_mail_cleared_at_v1";
 
 const MAIL_HIDDEN_KEY = "float_mail_hidden_v1";
@@ -173,6 +182,11 @@ const BT_CONNECTING_MS = 20_000;
 const TIMER_DONE_MS = 10_000;
 const DOWNLOAD_MS = 7000;
 const DOWNLOAD_STARTED_MS = 3500;
+const TASK_STARTED_MS = 3500;
+// Asked for longer ago than this, a run was only found now: no news.
+const TASK_FRESH_MS = 60_000;
+const CATCH_UP_MS = 8000;
+const CATCH_UP_ITEMS = 4;
 // A progress window that closes this far along finished, rather than was cancelled.
 // A call banner stays until the call's notification goes away, at most this long.
 const CALL_MAX_MS = 45_000;
@@ -263,10 +277,11 @@ const FloatShell: React.FC = () => {
   const shownMail = useMemo(() => hideClearedMail(mail, mailClearedAt, hiddenMail), [mail, mailClearedAt, hiddenMail]);
   const seenMailIdsRef = useRef<Set<string> | null>(null);
   const prevTaskStatusesRef = useRef<Map<string, string>>(new Map());
+  const taskAskedAtRef = useRef<Map<string, number | null>>(new Map());
+  const caughtUpAtRef = useRef(0);
   const downloadsPausedAt = useRef<Map<string, number>>(new Map());
   const [notificationPreviewOpen, setNotificationPreviewOpen] = useState(false);
   const [quickActionsOpen, setQuickActionsOpen] = useState(false);
-  const [focusState, setFocusState] = useState<OrbFocusState | null>(null);
   const [settings, setSettings] = useState<FloatSettings>(() => loadSettings());
   const [pillWidth, setPillWidth] = useState<number>(() => loadSettings().pillLength);
   const [orbSize, setOrbSize] = useState<number>(() => loadSettings().orbSize);
@@ -316,7 +331,19 @@ const FloatShell: React.FC = () => {
   const visualModeRef = useRef(visualMode);
   visualModeRef.current = visualMode;
 
-  const allSessions = multiState?.sessions || [];
+  const [clock, setClock] = useState(() => Date.now());
+  // Players and tabs keep a paused track for hours. When each was last heard,
+  // or else first seen, says whether it is still something of yours.
+  const playedAtRef = useRef(new Map<string, number>());
+  const seenAtRef = useRef(new Map<string, number>());
+  for (const s of multiState?.sessions ?? []) {
+    if (s.isPlaying) playedAtRef.current.set(s.id, Date.now());
+    if (s.isPlaying || !seenAtRef.current.has(s.id)) seenAtRef.current.set(s.id, Date.now());
+  }
+  const allSessions = useMemo(
+    () => (multiState?.sessions ?? []).filter((s) => !s.hasMedia || showsMedia(s, settings.mediaScope, seenAtRef.current.get(s.id), clock)),
+    [multiState, settings.mediaScope, clock]
+  );
 
   // Effective selected session ID:
   // Priority: explicit local selection > multiState.selectedSessionId > multiState.activeSessionId > first session with media > first session
@@ -348,7 +375,6 @@ const FloatShell: React.FC = () => {
 
   // --- Next meeting: in the island from 10 min before until 5 min after it starts.
   const nextEvent = useNextEvent();
-  const [clock, setClock] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setClock(Date.now()), 15_000);
     return () => clearInterval(id);
@@ -411,10 +437,8 @@ const FloatShell: React.FC = () => {
     }
     return list;
   }, [timerState, meetingLive, meetingSoon, nextEvent, antigravityTasks, chromeDownloads, fileOps, clock]);
-  // Players and tabs keep a paused track for hours; the panel does too, but
-  // the island only shows what is playing or was a moment ago.
-  const playedAtRef = useRef(new Map<string, number>());
-  for (const s of allSessions) if (s.isPlaying) playedAtRef.current.set(s.id, Date.now());
+  // The panel holds on to what you paused; the island only shows what is
+  // playing or was a moment ago.
   const islandMedia = activeMedia && clock - (playedAtRef.current.get(activeMedia.id) ?? 0) < PAUSED_MS ? activeMedia : null;
   const { primary, secondary, show, dismissKind } = useActivities(islandMedia, ongoing);
 
@@ -691,19 +715,7 @@ const FloatShell: React.FC = () => {
       setNotificationPreviewOpen(false);
       setNotificationState({ hasNotification: false, isNew: false });
     } else {
-      const next = remaining[0];
-      setNotificationState({
-        hasNotification: true,
-        isNew: false,
-        appId: next.appId,
-        appName: next.appName,
-        iconUrl: next.iconUrl,
-        title: next.title,
-        body: next.body,
-        notificationId: next.id,
-        launchArgs: next.launchArgs,
-        code: next.code,
-      });
+      setNotificationState(noticeOf(remaining[0], false));
     }
   }, [dismissKind]);
 
@@ -725,6 +737,44 @@ const FloatShell: React.FC = () => {
     setSurfaceRequest({ tab: "notifications", nonce: ++requestNonceRef.current, replyTo: id });
     transitionTo("expanded", "notification-reply");
   }, [dismissKind, transitionTo]);
+
+  const newsRef = useRef({ tasks: antigravityTasks, mail: shownMail });
+  newsRef.current = { tasks: antigravityTasks, mail: shownMail };
+  useEffect(() => {
+    const unlisten = subscribeToIslandBack((since) => {
+      const { tasks, mail } = newsRef.current;
+      const popups = settingsRef.current.notificationPresence && settingsRef.current.notificationPreview;
+      // The one whose popup is still up speaks for itself.
+      const showing = primaryRef.current?.kind === "notification" ? primaryRef.current.notificationId : null;
+      const items = catchUp(
+        since,
+        {
+          tasks,
+          notifications: popups ? notificationsRef.current.filter((n) => n.id !== showing) : [],
+          mail: popups ? mail?.messages ?? [] : [],
+          files: loadFileHistory(),
+        },
+        (taskId) => AGENT_NAME[agentOf(taskId)]
+      );
+      if (items.length === 0) return;
+      caughtUpAtRef.current = Date.now();
+      dismissKind("greeting");
+      show(
+        { kind: "catchUp", id: `catch-up:${since}`, priority: ActivityPriority.catchUp, items: items.slice(0, CATCH_UP_ITEMS), more: Math.max(0, items.length - CATCH_UP_ITEMS) },
+        CATCH_UP_MS
+      );
+    });
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, [show, dismissKind]);
+
+  const handleOpenNews = useCallback((where: CatchUpItem["where"]) => {
+    dismissKind("catchUp");
+    if (where === "agents") requestTab("agents");
+    else setSurfaceRequest({ tab: "notifications", nonce: ++requestNonceRef.current, section: where });
+    transitionTo("expanded", "catch-up");
+  }, [dismissKind, requestTab, transitionTo]);
 
   const handleDismissMail = useCallback((id: string) => {
     const next = [id, ...loadHiddenMail()].slice(0, MAIL_HIDDEN_MAX);
@@ -1122,19 +1172,7 @@ const FloatShell: React.FC = () => {
       setNotificationPreviewOpen(false);
       setNotificationState({ hasNotification: false, isNew: false });
     } else {
-      const latest = items[0];
-      setNotificationState((prev) => ({
-        hasNotification: true,
-        isNew: prev?.isNew ?? false,
-        appId: latest?.appId,
-        appName: latest?.appName,
-        iconUrl: latest?.iconUrl,
-        title: latest?.title,
-        body: latest?.body,
-        notificationId: latest?.id,
-        launchArgs: latest?.launchArgs,
-        code: latest?.code,
-      }));
+      setNotificationState((prev) => noticeOf(items[0], prev?.isNew ?? false));
     }
   }, [dismissKind]);
 
@@ -1190,18 +1228,7 @@ const FloatShell: React.FC = () => {
 
       // 2. Presence indicator, and a transient activity for new arrivals
       if (payload.hasNotification && next.length > 0) {
-        setNotificationState({
-          hasNotification: true,
-          isNew: payload.isNew,
-          appId: payload.item?.appId ?? next[0]?.appId,
-          appName: payload.appName ?? next[0]?.appName,
-          iconUrl: payload.item?.iconUrl || payload.iconUrl || next[0]?.iconUrl,
-          title: payload.title ?? next[0]?.title,
-          body: payload.body ?? next[0]?.body,
-          notificationId: payload.item?.id ?? next[0]?.id,
-          launchArgs: payload.item?.launchArgs ?? next[0]?.launchArgs,
-          code: payload.item ? payload.item.code : next[0]?.code,
-        });
+        setNotificationState(noticeOf(payload.item ?? next[0], payload.isNew));
 
         const item = payload.item;
         const appText = `${item?.appId ?? ""} ${payload.appName ?? ""}`.toLowerCase();
@@ -1306,32 +1333,6 @@ const FloatShell: React.FC = () => {
       unlisten?.();
     };
   }, [show, dismissKind, syncNotificationSnapshot]);
-
-  // Listen to Windows Focus / Quiet Hours presence events
-  useEffect(() => {
-    let isMounted = true;
-    let unlisten: (() => void) | null = null;
-
-    subscribeToFocusPresence((payload: FocusPresencePayload) => {
-      if (isMounted) {
-        setFocusState({ status: payload.status });
-      }
-    }).then((fn) => {
-      if (isMounted) unlisten = fn;
-      else fn();
-    });
-
-    getFocusPresence().then((res) => {
-      if (isMounted && res) {
-        setFocusState({ status: res.status });
-      }
-    });
-
-    return () => {
-      isMounted = false;
-      unlisten?.();
-    };
-  }, []);
 
   // Listen to user settings changes (e.g. pill length, orb size, notifications, idle behavior)
   useEffect(() => {
@@ -1579,14 +1580,29 @@ const FloatShell: React.FC = () => {
   }, []);
 
   // Re-read with the 15 s clock, so it starts and ends at midnight.
-  const christmas = settings.christmasTheme && isChristmasTime(new Date(clock));
+  // "Show it now" in Settings.
+  const [dressedUp, setDressedUp] = useState(false);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const dressUp = () => {
+      clearTimeout(timer);
+      setDressedUp(true);
+      timer = setTimeout(() => setDressedUp(false), DRESSED_UP_MS);
+    };
+    window.addEventListener(DRESS_UP, dressUp);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener(DRESS_UP, dressUp);
+    };
+  }, []);
+  const season = dressedUp ? "newYear" : seasonOn(new Date(clock), settings);
 
   // --- Geometry & hit regions -------------------------------------------
   const isOrb = visualMode === "orb" && !showDrop;
   const orbOpen = isOrb && (notificationPreviewOpen || quickActionsOpen);
   const isPreview = visualMode === "compactPreview";
 
-  const tallSurface = surfaceTab === "agents" && antigravityTasks.some((t) => t.steps.length > 3);
+  const tallSurface = surfaceTab === "agents" && antigravityTasks.some((t) => t.steps.length > 3 || (t.log?.length ?? 0) > 3);
   let islandWidth: number;
   let islandHeight: number;
   let bottomRadius: number;
@@ -1613,6 +1629,10 @@ const FloatShell: React.FC = () => {
   } else if (primary?.kind === "greeting") {
     // As long as it is, so a name never cuts it short.
     [islandWidth, islandHeight, bottomRadius] = [Math.min(480, Math.max(pillWidth, primary.text.length * 7.4 + 76)), ACTIVITY_HEIGHT, 15];
+  } else if (primary?.kind === "catchUp") {
+    // Its words, and an icon and some room for each.
+    const wide = primary.items.reduce((sum, item) => sum + item.text.length * 7.1 + 42, primary.more ? 68 : 44);
+    [islandWidth, islandHeight, bottomRadius] = [Math.min(640, Math.max(pillWidth, wide)), 40, 20];
   } else if (primary?.kind === "gmail") {
     [islandWidth, islandHeight, bottomRadius] = [Math.max(pillWidth, 330), 46, 23];
   } else if (primary) {
@@ -1627,7 +1647,7 @@ const FloatShell: React.FC = () => {
     islandHeight = isPreview ? ACTIVITY_HEIGHT : NOTCH_IDLE_HEIGHT;
     bottomRadius = isPreview ? 15 : 11;
   } else {
-    const extra = (christmas ? TREE_WIDTH : 0) + (settings.showSeconds && settings.idleClock !== "off" ? SECONDS_WIDTH : 0);
+    const extra = (season ? TREE_WIDTH : 0) + (settings.showSeconds && settings.idleClock !== "off" ? SECONDS_WIDTH : 0);
     islandWidth = isPreview ? pillWidth : FLOATING_IDLE_WIDTH + extra;
     islandHeight = isPreview ? ACTIVITY_HEIGHT : FLOATING_IDLE_HEIGHT;
     bottomRadius = 18;
@@ -1654,8 +1674,10 @@ const FloatShell: React.FC = () => {
   isAutoHiddenRef.current = isAutoHidden;
   const visualY = isAutoHidden ? -(islandHeight + 24) : islandTop;
 
+  // The popup that says a run began doesn't need the same run beside it.
+  const saidTwice = primary?.kind === "antigravityTask" && primary.starting && secondary?.kind === "antigravityTask";
   const bubbleActivity =
-    !isAutoHidden && secondary && (visualMode === "compact" || visualMode === "compactPreview") ? secondary : null;
+    !isAutoHidden && secondary && !saidTwice && (visualMode === "compact" || visualMode === "compactPreview") ? secondary : null;
   const hasBubble = bubbleActivity !== null;
 
   // --- Surface: solid black or liquid glass ------------------------------
@@ -2000,6 +2022,7 @@ const FloatShell: React.FC = () => {
     events: calendar.events,
     artist: activeMedia?.isPlaying ? activeMedia.artist || null : null,
     panelOpen: isExpanded,
+    caughtUpAt: caughtUpAtRef.current,
     onCall: !!(privacy.camera || privacy.microphone),
   });
 
@@ -2020,8 +2043,12 @@ const FloatShell: React.FC = () => {
     // The extension and the Downloads folder both announce a finished file, and
     // only one of them may know which browser it came from.
     const downloadApps = new Map<string, string>();
+    const logDownload = (done: PastDownload) => {
+      if (settingsRef.current.downloadAlerts) setFileHistory(addDownloadToHistory(done));
+    };
     unlisteners.push(subscribeToDownloads(({ name, path, app }) => {
       const nearby = Date.now() - lastNearbyRef.current < NEARBY_WINDOW_MS;
+      logDownload({ name, path, nearby, app: app ?? downloadApps.get(path) ?? null, failed: false });
       show(
         { kind: "download", id: `download:${path}`, priority: ActivityPriority.download, name, path, nearby, app: app ?? downloadApps.get(path) ?? null },
         DOWNLOAD_MS
@@ -2074,6 +2101,7 @@ const FloatShell: React.FC = () => {
     unlisteners.push(subscribeToChromeDownloads(handleChromeDl));
     unlisteners.push(playDemosOnRequest());
     unlisteners.push(subscribeToChromeDownloadCompleted((done) => {
+      logDownload({ name: done.name, path: done.path, nearby: false, app: done.app ?? null, failed: done.state !== "complete" });
       if (done.state === "complete") {
         if (done.app) downloadApps.set(done.path, done.app);
         // Same kind as the Downloads folder's own alert, so whichever comes
@@ -2096,6 +2124,28 @@ const FloatShell: React.FC = () => {
       for (const t of tasks) {
         const prev = prevTaskStatusesRef.current.get(t.id);
         prevTaskStatusesRef.current.set(t.id, t.status);
+        // By when it was asked for: a turn that goes on after a background job isn't a new one.
+        const isNewRun = t.status === "running" && taskAskedAtRef.current.get(t.id) !== t.startedAt;
+        taskAskedAtRef.current.set(t.id, t.startedAt);
+        if (isNewRun && t.startedAt !== null && Date.now() - t.startedAt < TASK_FRESH_MS) {
+          show(
+            {
+              kind: "antigravityTask",
+              id: `task-started:${t.id}`,
+              priority: ActivityPriority.antigravityDone,
+              taskId: t.id,
+              title: t.title,
+              status: t.status,
+              progress: null,
+              detail: null,
+              steps: [],
+              starting: true,
+              startedAt: t.startedAt,
+              endedAt: null,
+            },
+            TASK_STARTED_MS
+          );
+        }
         if (prev === "running" && (t.status === "done" || t.status === "failed")) {
           show(
             {
@@ -2108,6 +2158,7 @@ const FloatShell: React.FC = () => {
               progress: t.status === "done" ? 1 : t.progress,
               detail: t.detail,
               steps: t.steps,
+              question: t.question,
               startedAt: t.startedAt,
               endedAt: t.updatedAt,
             },
@@ -2223,16 +2274,6 @@ const FloatShell: React.FC = () => {
     };
   }, [show, showVolume, dismissKind]);
 
-  // Announce Focus Assist turning on or off (not its initial state).
-  const prevFocusRef = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    const status = focusState?.status;
-    const prev = prevFocusRef.current;
-    prevFocusRef.current = status;
-    if (!prev || !status || status === "unknown" || prev === "unknown" || prev === status) return;
-    show({ kind: "focus", id: "focus", priority: ActivityPriority.focus, active: status === "active" }, STATUS_HUD_MS);
-  }, [focusState?.status, show]);
-
   const effectiveNotificationState: OrbNotificationState | null =
     notifications.length > 0 && notificationState?.hasNotification ? notificationState : null;
 
@@ -2319,7 +2360,7 @@ const FloatShell: React.FC = () => {
         </span>
       )}
       <div className="island-clip" ref={clipRef}>
-      {christmas && !stowed && !isExpanded && <Snowfall />}
+      {season && !stowed && !isExpanded && (season === "newYear" ? <GoldDust /> : <Snowfall />)}
       <LayoutGroup>
         {stowed && isAutoHidden ? null : isExpanded ? (
           <FloatSurface
@@ -2342,9 +2383,8 @@ const FloatShell: React.FC = () => {
             onClearMail={handleClearMail}
             onDismissMail={handleDismissMail}
             onPeek={setPeeking}
-            focusActive={focusState?.status === "active"}
             newVersion={newVersion}
-            christmas={christmas}
+            season={season}
             request={surfaceRequest}
             onTabChange={(tab) => {
               setSurfaceTab(tab);
@@ -2359,8 +2399,8 @@ const FloatShell: React.FC = () => {
             work={primary?.kind === "chromeDownload" || primary?.kind === "antigravityTask" || primary?.kind === "fileOp" ? primary : null}
             onClick={handleOrbClick}
             notification={effectiveNotificationState}
-            focus={focusState}
             isPreviewOpen={notificationPreviewOpen}
+            onReplyNotification={handleReplyNotification}
             onClosePreview={() => {
               setNotificationPreviewOpen(false);
               if (settings.idleBehavior === "alwaysPill") {
@@ -2395,11 +2435,12 @@ const FloatShell: React.FC = () => {
             showContent={settings.notificationContent}
             idleClock={settings.idleClock}
             newVersion={newVersion}
-            christmas={christmas}
+            season={season}
             calendarAlert={primary?.kind === "calendarAlert" ? primary : null}
             onDismissAlert={() => dismissKind("calendarAlert")}
             volume={primary?.kind === "volume" ? primary : null}
             status={isStatusActivity(primary) ? primary : null}
+            onOpenNews={handleOpenNews}
             timer={primary?.kind === "timer" ? primary : null}
             meeting={primary?.kind === "meeting" ? primary : null}
             onDismissMeeting={() => setDismissedMeeting(meetingKey)}
@@ -2411,7 +2452,7 @@ const FloatShell: React.FC = () => {
           />
         )}
       </LayoutGroup>
-      {christmas && !isOrb && <SnowCap />}
+      {season && !isOrb && (season === "newYear" ? <LightString /> : <SnowCap />)}
       </div>
       <AnimatePresence>
         {bubbleActivity && (

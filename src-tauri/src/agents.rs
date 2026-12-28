@@ -4,13 +4,13 @@
 //! `~/.gemini/antigravity*/brain/<conversation>/`, Claude Code under
 //! `~/.claude/projects/<folder>/<session>.jsonl`. Each thread here sleeps on
 //! a Windows folder-change notification, so it costs nothing while no agent
-//! is working. Only step types, the tool's own short label, the agent's step
-//! list and the conversation title are used; nothing leaves the PC.
+//! is working. Only the tool calls' own labels, a line of what the agent says,
+//! its step list and the conversation title are used; nothing leaves the PC.
 //!
 //! shortcut: the transcript formats are undocumented, so an update of either
 //! app can stop detection. `POST /api/tasks/sync` (bridge.rs) keeps working then.
 
-use crate::bridge::{self, AntigravityTaskItem, TaskStep};
+use crate::bridge::{self, AntigravityTaskItem, LogLine, TaskStep};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
@@ -30,7 +30,7 @@ use windows::Win32::System::Threading::{WaitForSingleObject, INFINITE};
 struct Agent {
     name: &'static str,
     id_prefix: &'static str,
-    /// Conversations with a step in the last `QUIET`: (id, transcript, age).
+    /// Conversations with a step in the last `WAIT`: (id, transcript, age).
     recent: fn(&Path) -> Vec<(String, PathBuf, Duration)>,
     /// Where a conversation is, from the end of its transcript, newest row first.
     read: fn(&mut dyn Iterator<Item = Value>) -> Option<State>,
@@ -48,7 +48,7 @@ const ANTIGRAVITY: Agent = Agent {
     read: antigravity_state,
     title: antigravity_title,
     plan: antigravity_plan,
-    plan_marks: &["update_steps", "USER_INPUT", "output_tokens"],
+    plan_marks: &["tool_calls", "USER_INPUT", "output_tokens", "GENERIC", "SYSTEM_MESSAGE"],
 };
 
 const CLAUDE: Agent = Agent {
@@ -58,7 +58,7 @@ const CLAUDE: Agent = Agent {
     read: claude_state,
     title: claude_title,
     plan: claude_plan,
-    plan_marks: &["TodoWrite", "TaskCreate", "TaskUpdate", "update_plan", r#""type":"user""#, "output_tokens"],
+    plan_marks: &["tool_use", r#""type":"user""#, "output_tokens", "<task-notification>"],
 };
 
 /// Whether a task was found here, rather than sent by a script.
@@ -72,6 +72,11 @@ const SETTLE: Duration = Duration::from_secs(5);
 /// No step for this long means the agent was stopped or is waiting for you
 /// (99.9% of real gaps between steps are under 9 minutes).
 const QUIET: Duration = Duration::from_secs(10 * 60);
+/// It ended its turn to wait for a build or a test it left running: that can
+/// take a while, but a job nobody hears of again isn't waited for all day.
+const WAIT: Duration = Duration::from_secs(60 * 60);
+/// As much of a line as fits the island.
+const LINE_CHARS: usize = 160;
 /// Claude Code writes up to 0.8 MB of bookkeeping after a step.
 const TAIL_BYTES: u64 = 1024 * 1024;
 
@@ -80,6 +85,8 @@ enum State {
     /// With what the agent says it is doing, e.g. "Running cargo build".
     Running(Option<String>),
     Finished,
+    /// Cut off by an error, with what it said.
+    Failed(String),
     /// Interrupted, or nothing was asked of the agent.
     Stopped,
 }
@@ -110,6 +117,16 @@ struct Plan {
     tokens: u64,
     last_reply: (String, u64),
     context: u64,
+    /// The checklist of a turn that is over, in case the next one goes on with it.
+    shelved: Vec<(u32, TaskStep)>,
+    /// What it did since you asked, each with the id of its call.
+    log: Vec<(String, LogLine)>,
+    /// Counts the changes to the log.
+    changes: u64,
+    /// Jobs it left running: (id, what it is).
+    background: Vec<(String, String)>,
+    /// What it asked you as it stopped.
+    question: Option<String>,
 }
 
 impl Plan {
@@ -142,20 +159,76 @@ impl Plan {
             .iter()
             .filter_map(|i| Some((0, TaskStep { title: i[title].as_str()?.trim().into(), status: status_of(&i["status"]).into() })))
             .collect();
+        self.shelved.clear();
+    }
+
+    /// A change to the list of a turn that was over: it goes on after all.
+    fn unshelve(&mut self) {
+        if self.steps.is_empty() {
+            self.steps = std::mem::take(&mut self.shelved);
+            for (_, step) in self.steps.iter_mut().filter(|(_, s)| s.status == "skipped") {
+                step.status = "pending".into();
+            }
+        }
+    }
+
+    fn act(&mut self, id: &str, at: u64, kind: &str, text: String) {
+        let text = one_line(&text);
+        if text.is_empty() {
+            return;
+        }
+        self.changes += 1;
+        self.log.push((id.into(), LogLine { at, kind: kind.into(), text, ended_at: (kind == "say").then_some(at), failed: false }));
+        let extra = self.log.len().saturating_sub(bridge::LOG_KEPT);
+        self.log.drain(..extra);
+    }
+
+    fn acted(&mut self, id: &str, at: u64, failed: bool) {
+        if let Some((_, line)) = self.log.iter_mut().find(|(known, l)| known == id && l.ended_at.is_none()) {
+            (line.ended_at, line.failed) = (Some(at), failed);
+            self.changes += 1;
+        }
+    }
+
+    /// The call `id` goes on by itself as the job `job`.
+    fn left_running(&mut self, id: &str, job: &str) {
+        if let Some((known, line)) = self.log.iter_mut().find(|(known, l)| known == id && l.ended_at.is_none()) {
+            self.background.push((job.into(), line.text.clone()));
+            *known = job.into();
+        }
+    }
+
+    fn job_over(&mut self, job: &str, at: u64, failed: bool) {
+        self.background.retain(|(known, _)| known != job);
+        self.acted(job, at, failed);
+    }
+
+    /// It has work left and a job that will bring it back to it.
+    fn waiting_for(&self) -> Option<&str> {
+        let open = self.steps.iter().any(|(_, s)| s.status != "completed" && s.status != "skipped");
+        self.background.last().filter(|_| open).map(|(_, what)| what.as_str())
     }
 
     /// You asked for something else: a completed list is history.
     fn new_request(&mut self) {
         if self.steps.iter().all(|(_, s)| s.status == "completed") {
             self.steps.clear();
+        } else if self.steps.iter().any(|(_, s)| s.status == "skipped") {
+            self.shelved = std::mem::take(&mut self.steps);
         }
+        self.question = None;
     }
 
     fn asked(&mut self, at: &Value) {
-        let at = at.as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok());
-        self.asked_at = at.map(|t| t.timestamp_millis() as u64);
+        // A server left running has nothing to do with the next request.
+        if self.waiting_for().is_none() {
+            self.background.clear();
+        }
+        self.asked_at = millis(at);
         self.tokens = 0;
         self.last_reply = Default::default();
+        self.log.clear();
+        self.changes += 1;
     }
 
     /// A reply's own count of tokens: new ones, and those read from the cache.
@@ -186,13 +259,50 @@ impl Plan {
         self.steps.iter().map(|(_, s)| s.clone()).collect()
     }
 
-    /// Agents often leave the last step open when they finish.
+    /// The turn is over. Agents often leave the last step open when they
+    /// finish, or stop ticking halfway; only a job still running or a question
+    /// to you means there is more to come.
     fn finished(&mut self) -> Vec<TaskStep> {
+        if self.waiting_for().is_some() {
+            return self.steps();
+        }
         if self.steps.iter().all(|(_, s)| s.status != "pending") {
             self.complete_current();
         }
+        if self.question.is_none() {
+            for (_, step) in self.steps.iter_mut().filter(|(_, s)| s.status != "completed") {
+                step.status = "skipped".into();
+            }
+        }
         self.steps()
     }
+
+    /// What it said last, and whether that is a question.
+    fn last_word(&mut self, text: &str) {
+        let last = text.trim_end().lines().last().unwrap_or_default();
+        self.question = Some(one_line(last)).filter(|q| q.ends_with('?'));
+    }
+}
+
+fn millis(at: &Value) -> Option<u64> {
+    let at = chrono::DateTime::parse_from_rfc3339(at.as_str()?).ok()?;
+    Some(at.timestamp_millis() as u64)
+}
+
+/// The first line of a text, without its Markdown.
+fn one_line(text: &str) -> String {
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+    let plain = line.trim_start_matches(['#', '>', '-', '*', ' ']).replace("**", "").replace('`', "");
+    if plain.chars().count() <= LINE_CHARS {
+        return plain;
+    }
+    plain.chars().take(LINE_CHARS - 1).chain(['…']).collect()
+}
+
+/// What stands between two marks in a text.
+fn between<'a>(text: &'a str, start: &str, end: &str) -> Option<&'a str> {
+    let rest = &text[text.find(start)? + start.len()..];
+    Some(&rest[..rest.find(end)?])
 }
 
 fn status_of(status: &Value) -> &'static str {
@@ -212,6 +322,35 @@ fn antigravity_plan(plan: &mut Plan, row: &Value) {
     if row["output_tokens"].is_u64() {
         plan.count(&row["step_index"], n("input_tokens") + n("output_tokens"), n("cache_read_tokens"));
     }
+    let at = millis(&row["created_at"]).unwrap_or(0);
+    let content = row["content"].as_str().unwrap_or_default();
+    match row["type"].as_str().unwrap_or_default() {
+        // Calls are answered in order, and carry no id.
+        "GENERIC" => {
+            match between(content, "background task with task id: ", "\n") {
+                Some(job) => plan.left_running("", job.trim()),
+                None => plan.acted("", at, row["status"] == "ERROR"),
+            }
+        }
+        "SYSTEM_MESSAGE" => {
+            if let Some(job) = between(content, "Task id \"", "\" finished") {
+                plan.job_over(job, at, !content.contains("exited with code 0"));
+            }
+        }
+        "PLANNER_RESPONSE" => {
+            // It only goes on once every call has been answered.
+            while plan.log.iter().any(|(id, l)| id.is_empty() && l.ended_at.is_none()) {
+                plan.acted("", at, false);
+            }
+            plan.act("", at, "say", content.into());
+            for call in row["tool_calls"].as_array().into_iter().flatten() {
+                if let Some((kind, text)) = antigravity_action(call) {
+                    plan.act("", at, kind, text);
+                }
+            }
+        }
+        _ => {}
+    }
     for call in row["tool_calls"].as_array().into_iter().flatten().filter(|c| c["name"] == "update_steps") {
         let steps = &call["args"]["steps"];
         // Arguments are JSON-encoded once more.
@@ -221,8 +360,28 @@ fn antigravity_plan(plan: &mut Plan, row: &Value) {
         }
     }
     if is_last_word(row) {
+        plan.last_word(content);
         plan.finished();
     }
+}
+
+/// A call in Antigravity's own words. Those about its list aren't work.
+fn antigravity_action(call: &Value) -> Option<(&'static str, String)> {
+    let name = call["name"].as_str()?;
+    let kind = match name {
+        "update_steps" | "update_focus" | "schedule" => return None,
+        "run_command" | "manage_task" => "run",
+        "view_file" | "read_file" | "list_dir" => "read",
+        "replace_file_content" | "multi_replace_file_content" | "write_to_file" | "write_file" | "edit_file" => "edit",
+        "grep_search" | "find_by_name" => "search",
+        "search_web" | "read_url_content" | "browser_subagent" => "web",
+        "ask_question" => "ask",
+        _ => "tool",
+    };
+    let args = &call["args"];
+    // Arguments are JSON-encoded once more, so strings carry quotes.
+    let label = args["toolAction"].as_str().or(args["toolSummary"].as_str()).map(|l| l.trim_matches(['"', ' ']).to_string());
+    Some((kind, label.filter(|l| !l.is_empty()).unwrap_or_else(|| name.replace('_', " "))))
 }
 
 /// A reply without a tool call ends the turn.
@@ -239,6 +398,19 @@ fn claude_plan(plan: &mut Plan, row: &Value) {
         return;
     }
     let content = &row["message"]["content"];
+    let at = millis(&row["timestamp"]).unwrap_or(0);
+    // A job it left running is over: told between two calls, or as a message of its own.
+    let note = [&row["attachment"]["prompt"], content].into_iter().find_map(|t| t.as_str().filter(|t| t.starts_with(JOB_NOTE)));
+    if let Some(job) = note.and_then(|n| between(n, "<task-id>", "</task-id>")) {
+        let waited = plan.waiting_for().is_some();
+        plan.job_over(job, at, !note.is_some_and(|n| n.contains("<status>completed</status>")));
+        // It wakes up to go on with your request; after a finished one it is something new.
+        if row["type"] == "user" && !waited {
+            plan.new_request();
+            plan.asked(&row["timestamp"]);
+        }
+        return;
+    }
     if row["type"] == "user" {
         // A message can start with a picture. The summary of a long chat isn't one of yours.
         if content[0]["type"] != "tool_result" && row["isCompactSummary"] != true {
@@ -248,10 +420,19 @@ fn claude_plan(plan: &mut Plan, row: &Value) {
                 plan.asked(&row["timestamp"]);
             }
         }
+        let job = &row["toolUseResult"];
+        let job = job["backgroundTaskId"].as_str().or(job["agentId"].as_str().filter(|_| job["isAsync"] == true));
+        for result in content.as_array().into_iter().flatten().filter(|c| c["type"] == "tool_result") {
+            let id = result["tool_use_id"].as_str().unwrap_or_default();
+            match job {
+                Some(job) => plan.left_running(id, job),
+                None => plan.acted(id, at, result["is_error"] == true),
+            }
+        }
         return;
     }
     // Other rows can hold a copy of the same call, which must not count twice.
-    if row["type"] != "assistant" {
+    if row["type"] != "assistant" || row["isApiErrorMessage"] == true {
         return;
     }
     let usage = &row["message"]["usage"];
@@ -260,10 +441,21 @@ fn claude_plan(plan: &mut Plan, row: &Value) {
         let new = n("input_tokens") + n("cache_creation_input_tokens") + n("output_tokens");
         plan.count(&row["message"]["id"], new, n("cache_read_input_tokens"));
     }
+    for text in content.as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()) {
+        plan.act("", at, "say", text.into());
+        plan.last_word(text);
+    }
     for call in content.as_array().into_iter().flatten().filter(|c| c["type"] == "tool_use") {
         let input = &call["input"];
+        if let Some((kind, text)) = claude_action(call) {
+            plan.act(call["id"].as_str().unwrap_or_default(), at, kind, text);
+        }
         match call["name"].as_str().unwrap_or_default() {
             "TodoWrite" => plan.replace(&input["todos"], "content"),
+            "TaskStop" | "KillShell" => {
+                let job = input["task_id"].as_str().or(input["shell_id"].as_str()).unwrap_or_default();
+                plan.job_over(job, at, false);
+            }
             "TaskCreate" => {
                 plan.created += 1;
                 let title = input["subject"].as_str().unwrap_or("Task").into();
@@ -283,7 +475,10 @@ fn claude_plan(plan: &mut Plan, row: &Value) {
             name if name.ends_with("__update_plan") => {
                 if input["items"].is_array() {
                     plan.replace(&input["items"], "content");
-                } else if input["advance"] == true {
+                    continue;
+                }
+                plan.unshelve();
+                if input["advance"] == true {
                     plan.complete_current();
                     plan.start_next();
                 } else {
@@ -301,10 +496,14 @@ fn claude_plan(plan: &mut Plan, row: &Value) {
             _ => {}
         }
     }
-    if ends_turn(row) {
+    // The thinking before its last words is a row that says so too.
+    if ends_turn(row) && content.as_array().is_some_and(|c| c.iter().any(|c| c["text"].is_string())) {
         plan.finished();
     }
 }
+
+/// How Claude Code tells the agent that a job it left running is over.
+const JOB_NOTE: &str = "<task-notification>";
 
 fn ends_turn(row: &Value) -> bool {
     row["type"] == "assistant" && row["message"]["stop_reason"].as_str().is_some_and(|r| r != "tool_use")
@@ -319,13 +518,9 @@ fn antigravity_state(steps: &mut dyn Iterator<Item = Value>) -> Option<State> {
     let action = std::iter::once(last)
         .chain(steps)
         .take_while(|s| s["type"] != "USER_INPUT")
-        .find(|s| has_tools(s))
-        .and_then(|s| {
-            let args = &s["tool_calls"][0]["args"];
-            let label = args["toolAction"].as_str().or(args["toolSummary"].as_str())?;
-            // Arguments are JSON-encoded once more, so strings carry quotes.
-            Some(label.trim_matches(|c| c == '"' || c == ' ').to_string()).filter(|l| !l.is_empty())
-        });
+        .filter(|s| has_tools(s))
+        .find_map(|s| s["tool_calls"].as_array()?.iter().find_map(antigravity_action))
+        .map(|(_, text)| one_line(&text));
     Some(State::Running(action))
 }
 
@@ -343,6 +538,8 @@ fn claude_state(rows: &mut dyn Iterator<Item = Value>) -> Option<State> {
         if is_local(&last["message"]["content"]) {
             return Some(State::Stopped);
         }
+    } else if last["isApiErrorMessage"] == true {
+        return Some(State::Failed(one_line(last["message"]["content"][0]["text"].as_str().unwrap_or("Stopped by an error"))));
     } else if ends_turn(&last) {
         return Some(State::Finished);
     }
@@ -351,29 +548,44 @@ fn claude_state(rows: &mut dyn Iterator<Item = Value>) -> Option<State> {
         .chain(steps)
         .take_while(|s| s["type"] == "assistant" || is_result(s))
         .find_map(|s| {
-            s["message"]["content"].as_array()?.iter().rev().find(|c| c["type"] == "tool_use" && !is_plan_call(c["name"].as_str().unwrap_or_default())).map(claude_action)
+            s["message"]["content"].as_array()?.iter().rev().filter(|c| c["type"] == "tool_use").find_map(claude_action)
         });
-    Some(State::Running(action))
+    Some(State::Running(action.map(|(_, text)| one_line(&text))))
 }
 
-/// What a tool call does, in Claude's own words where it gives them.
-fn claude_action(call: &Value) -> String {
+/// What a tool call does, in Claude's own words where it gives them. Calls that
+/// only keep its list aren't work.
+fn claude_action(call: &Value) -> Option<(&'static str, String)> {
     let (name, input) = (call["name"].as_str().unwrap_or("Working"), &call["input"]);
-    if name == "AskUserQuestion" || name == "ExitPlanMode" {
-        return "Waiting for you".into();
+    if is_plan_call(name) {
+        return None;
     }
-    if let Some(text) = input["description"].as_str().filter(|t| !t.trim().is_empty()) {
-        return text.trim().into();
-    }
-    if name == "Bash" || name == "PowerShell" {
-        return "Running a command".into();
-    }
-    // Tools of a connected server are named "mcp__server__tool_name".
-    let name = name.rsplit("__").next().unwrap_or(name).replace('_', " ");
-    match input["file_path"].as_str().and_then(|p| p.rsplit(['/', '\\']).next()) {
-        Some(file) => format!("{name} {file}"),
-        None => name,
-    }
+    let said = |key: &str| input[key].as_str().map(str::trim).filter(|t| !t.is_empty());
+    let file = || said("file_path").or(said("notebook_path")).and_then(|p| p.rsplit(['/', '\\']).next()).unwrap_or("a file");
+    let own = said("description");
+    Some(match name {
+        "AskUserQuestion" | "ExitPlanMode" => ("ask", "Waiting for you".into()),
+        "Bash" | "PowerShell" => ("run", own.map(String::from).or(said("command").map(|c| format!("Running {c}"))).unwrap_or("Running a command".into())),
+        "Read" => ("read", format!("Reading {}", file())),
+        "Edit" | "MultiEdit" | "NotebookEdit" => ("edit", format!("Editing {}", file())),
+        "Write" => ("edit", format!("Writing {}", file())),
+        "Grep" | "Glob" => ("search", format!("Searching for {}", said("pattern").unwrap_or("files"))),
+        "WebSearch" => ("web", format!("Searching the web for {}", said("query").unwrap_or("something"))),
+        "WebFetch" => ("web", format!("Reading {}", said("url").and_then(|u| u.split('/').nth(2)).unwrap_or("a web page"))),
+        "Task" | "Agent" => ("agent", format!("Started an agent: {}", own.unwrap_or("helping out"))),
+        "Skill" => ("tool", format!("Using the {} skill", said("skill").unwrap_or("right"))),
+        "ToolSearch" => ("search", "Looking for a tool".into()),
+        "TaskStop" | "KillShell" => ("run", "Stopping a background job".into()),
+        _ => {
+            // Tools of a connected server are named "mcp__server__tool_name".
+            let mut parts = name.trim_start_matches("mcp__").rsplitn(2, "__").map(|p| p.replace('_', " "));
+            let tool = parts.next().unwrap_or_default();
+            ("tool", own.map(String::from).unwrap_or(match parts.next() {
+                Some(server) => format!("Using {server}: {tool}"),
+                None => format!("Using {tool}"),
+            }))
+        }
+    })
 }
 
 fn read_tail(path: &Path) -> Option<String> {
@@ -391,7 +603,7 @@ fn antigravity_recent(brain: &Path) -> Vec<(String, PathBuf, Duration)> {
         .filter_map(|dir| {
             let path = dir.path().join(".system_generated").join("logs").join("transcript.jsonl");
             let age = std::fs::metadata(&path).ok()?.modified().ok()?.elapsed().unwrap_or_default();
-            (age < QUIET).then(|| (dir.file_name().to_string_lossy().into_owned(), path, age))
+            (age < WAIT).then(|| (dir.file_name().to_string_lossy().into_owned(), path, age))
         })
         .collect()
 }
@@ -407,7 +619,7 @@ fn claude_recent(projects: &Path) -> Vec<(String, PathBuf, Duration)> {
                 return None;
             }
             let age = std::fs::metadata(&path).ok()?.modified().ok()?.elapsed().unwrap_or_default();
-            (age < QUIET).then(|| (path.file_stem().unwrap_or_default().to_string_lossy().into_owned(), path, age))
+            (age < WAIT).then(|| (path.file_stem().unwrap_or_default().to_string_lossy().into_owned(), path, age))
         })
         .collect()
 }
@@ -440,14 +652,15 @@ fn antigravity_title(brain: &Path, id: &str) -> Option<String> {
 enum Change {
     Running { id: String, action: Option<String>, steps: Vec<TaskStep> },
     Done { id: String, steps: Vec<TaskStep> },
+    Failed { id: String, error: String, steps: Vec<TaskStep> },
     Gone { id: String },
 }
 
 /// What is known of the conversations being followed.
 #[derive(Default)]
 struct Known {
-    /// As last shown: what it was doing, its steps and its tokens.
-    shown: HashMap<String, (Option<String>, Vec<TaskStep>, u64)>,
+    /// As last shown: what it was doing, its steps, its tokens and its log.
+    shown: HashMap<String, (Option<String>, Vec<TaskStep>, u64, u64)>,
     plans: HashMap<String, Plan>,
 }
 
@@ -457,28 +670,37 @@ fn scan(agent: &Agent, root: &Path, known: &mut Known) -> Vec<Change> {
     let mut changes = Vec::new();
     let mut alive = Vec::new();
     for (id, path, age) in (agent.recent)(root) {
+        if age >= QUIET && plans.get(&id).is_none_or(|p| p.waiting_for().is_none()) {
+            continue;
+        }
         let state = read_tail(&path).and_then(|tail| (agent.read)(&mut newest_first(&tail, &id)));
         if state == Some(State::Stopped) {
             continue;
         }
         alive.push(id.clone());
-        match state {
-            Some(State::Running(action)) => {
-                let plan = plans.entry(id.clone()).or_default();
-                let _ = plan.follow(agent, &id, &path);
-                let now = (action.clone(), plan.steps(), plan.tokens);
-                if shown.get(&id) != Some(&now) {
-                    let steps = now.1.clone();
-                    shown.insert(id.clone(), now);
-                    changes.push(Change::Running { id, action, steps });
-                }
-            }
-            Some(State::Finished) if age >= SETTLE && shown.remove(&id).is_some() => {
-                let plan = plans.entry(id.clone()).or_default();
-                let _ = plan.follow(agent, &id, &path);
+        let plan = plans.entry(id.clone()).or_default();
+        let _ = plan.follow(agent, &id, &path);
+        // Its turn is over, but a job it left running will bring it back. What it
+        // asks you in the meantime comes first.
+        let waiting = plan.waiting_for().filter(|_| plan.question.is_none()).map(|job| format!("Waiting for: {job}"));
+        let action = match (state, waiting) {
+            (Some(State::Running(action)), _) => action,
+            (Some(State::Finished), Some(waiting)) if age < WAIT => Some(waiting),
+            (Some(State::Finished), _) if age >= SETTLE && shown.remove(&id).is_some() => {
                 changes.push(Change::Done { id, steps: plan.finished() });
+                continue;
             }
-            _ => {}
+            (Some(State::Failed(error)), _) if age >= SETTLE && shown.remove(&id).is_some() => {
+                changes.push(Change::Failed { id, error, steps: plan.steps() });
+                continue;
+            }
+            _ => continue,
+        };
+        let now = (action.clone(), plan.steps(), plan.tokens, plan.changes);
+        if shown.get(&id) != Some(&now) {
+            let steps = now.1.clone();
+            shown.insert(id.clone(), now);
+            changes.push(Change::Running { id, action, steps });
         }
     }
     shown.retain(|id, _| {
@@ -514,6 +736,8 @@ fn watch(app: AppHandle, agent: Agent, root: PathBuf) {
                 status: status.into(),
                 progress: (!steps.is_empty())
                     .then(|| steps.iter().filter(|s| s.status == "completed").count() as f32 / steps.len() as f32),
+                log: known.plans.get(id).map(|p| p.log.iter().map(|(_, l)| l.clone()).collect()).unwrap_or_default(),
+                question: known.plans.get(id).and_then(|p| p.question.clone()).filter(|_| status == "done"),
                 // None while it is still thinking: the island has its own words for that.
                 detail,
                 steps,
@@ -521,11 +745,12 @@ fn watch(app: AppHandle, agent: Agent, root: PathBuf) {
                 tokens: counted(id, |p| p.tokens),
                 context: counted(id, |p| p.context),
                 // It was last seen at work before the wait to be sure.
-                updated_at: if status == "done" { bridge::now_ms() - SETTLE.as_millis() as u64 } else { 0 },
+                updated_at: if status == "running" { 0 } else { bridge::now_ms() - SETTLE.as_millis() as u64 },
             };
             match change {
                 Change::Running { id, action, steps } => bridge::upsert_task(&app, item(&id, "running", action, steps)),
                 Change::Done { id, steps } => bridge::upsert_task(&app, item(&id, "done", None, steps)),
+                Change::Failed { id, error, steps } => bridge::upsert_task(&app, item(&id, "failed", Some(error), steps)),
                 Change::Gone { id } => bridge::remove_task(&app, &format!("{}{id}", agent.id_prefix)),
             }
         }
@@ -656,7 +881,7 @@ mod tests {
 
         assert_eq!(state(&[ASK]), State::Running(None));
         assert_eq!(state(&[ASK, BASH, OUTPUT, TITLES]), doing("Build the app"));
-        assert_eq!(state(&[ASK, BASH, OUTPUT, READ]), doing("Read main.rs"));
+        assert_eq!(state(&[ASK, BASH, OUTPUT, READ]), doing("Reading main.rs"));
         assert_eq!(state(&[ASK, QUESTION]), doing("Waiting for you"));
         assert_eq!(state(&[ASK, BASH, HELPER]), doing("Build the app"), "a subagent's end isn't the session's");
         assert_eq!(state(&[ASK, BASH, OUTPUT, ANSWER, TITLES]), State::Finished);
@@ -686,9 +911,9 @@ mod tests {
         plan
     }
 
-    /// "x" completed, ">" in progress, "." pending.
+    /// "x" completed, ">" in progress, "." pending, "-" never ticked off.
     fn marks(steps: &[TaskStep]) -> String {
-        steps.iter().map(|s| match s.status.as_str() { "completed" => 'x', "in_progress" => '>', _ => '.' }).collect()
+        steps.iter().map(|s| match s.status.as_str() { "completed" => 'x', "in_progress" => '>', "skipped" => '-', _ => '.' }).collect()
     }
 
     #[test]
@@ -727,7 +952,7 @@ mod tests {
         assert_eq!(marks(&plan_after(&CLAUDE, &tasks).steps()), "x>");
         let todos = call("TodoWrite", json!({"todos": [step("One", "completed"), step("Two", "pending")]}));
         let mut unfinished = plan_after(&CLAUDE, &[todos]);
-        assert_eq!(marks(&unfinished.finished()), "x.");
+        assert_eq!(marks(&unfinished.finished()), "x-");
 
         let steps = r#"[{"status":"done","title":"Plan"},{"status":"in_progress","title":"Build"}]"#;
         let agy = json!({"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "update_steps", "args": {"steps": steps}}]});
@@ -771,6 +996,153 @@ mod tests {
         let list = json!({"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "update_steps", "args": {"steps": [{"title": "One", "status": "in_progress"}]}}]});
         let end = json!({"type": "PLANNER_RESPONSE", "content": "Done"});
         assert!(plan_after(&ANTIGRAVITY, &[ask.clone(), list, end, ask]).steps().is_empty());
+    }
+
+    /// Rows as Claude Code writes them.
+    mod claude {
+        use super::*;
+        use serde_json::json;
+        pub fn ask(text: &str) -> Value {
+            json!({"type": "user", "timestamp": "2026-12-27T16:38:43Z", "message": {"content": text}})
+        }
+        pub fn call(id: &str, name: &str, input: Value) -> Value {
+            json!({"type": "assistant", "timestamp": "2026-12-27T16:40:00Z", "message": {"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}})
+        }
+        pub fn plan(marks: &str) -> Value {
+            let items: Vec<_> = marks.chars().map(|m| json!({"content": "Step", "status": match m { 'x' => "completed", '>' => "in_progress", _ => "pending" }})).collect();
+            call("p", "mcp__ccd_turn__update_plan", json!({"items": items}))
+        }
+        pub fn result(id: &str, error: bool, job: Option<&str>) -> Value {
+            json!({"type": "user", "timestamp": "2026-12-27T16:40:09Z", "toolUseResult": {"backgroundTaskId": job}, "message": {"content": [{"type": "tool_result", "tool_use_id": id, "is_error": error}]}})
+        }
+        pub fn note(job: &str) -> String {
+            format!("<task-notification>\n<task-id>{job}</task-id>\n<status>completed</status>\n</task-notification>")
+        }
+        pub fn end(text: &str) -> [Value; 2] {
+            // The thinking comes in a row of its own that says the turn is over as well.
+            [json!([{"type": "thinking"}]), json!([{"type": "text", "text": text}])]
+                .map(|content| json!({"type": "assistant", "timestamp": "2026-12-27T17:02:46Z", "message": {"stop_reason": "end_turn", "usage": {"output_tokens": 9}, "content": content}}))
+        }
+    }
+
+    #[test]
+    fn a_turn_that_ends_with_a_job_running_is_not_over() {
+        use claude::*;
+        use serde_json::json;
+        let run = json!({"command": "python m1.py", "description": "Run eight random tests"});
+        let mut rows = vec![ask("test the app"), plan("xxxx>..."), call("t1", "Bash", run), result("t1", false, Some("b3c14mmke"))];
+        rows.extend(end("Testing is about two thirds done."));
+        let mut waiting = plan_after(&CLAUDE, &rows);
+        assert_eq!(waiting.waiting_for(), Some("Run eight random tests"));
+        assert_eq!(marks(&waiting.finished()), "xxxx>...", "nothing is given up on");
+        assert!(waiting.log.iter().any(|(_, l)| l.text == "Run eight random tests" && l.ended_at.is_none()), "it still runs in the log");
+
+        // Its end is told as a message of its own, which isn't yours.
+        rows.push(ask(&note("b3c14mmke")));
+        let after = plan_after(&CLAUDE, &rows);
+        assert_eq!((after.waiting_for(), marks(&after.steps()).as_str()), (None, "xxxx>..."));
+        assert_eq!(after.asked_at, plan_after(&CLAUDE, &rows[..1]).asked_at, "the clock runs on");
+        assert!(after.log.iter().all(|(_, l)| l.ended_at.is_some()));
+
+        // Or between two calls.
+        rows.pop();
+        rows.push(json!({"type": "attachment", "attachment": {"type": "queued_command", "prompt": note("b3c14mmke")}}));
+        assert_eq!(plan_after(&CLAUDE, &rows).waiting_for(), None);
+        // Also with only the last step open: that is what the job is for.
+        let mut last = plan_after(&CLAUDE, &[vec![ask("build it"), plan("x>"), call("t", "Bash", json!({"command": "make"})), result("t", false, Some("job"))], end("Building.").to_vec()].concat());
+        assert_eq!(marks(&last.finished()), "x>");
+        // With every step ticked, what still runs is only a server.
+        let done = [ask("start it"), plan("x"), call("t2", "Bash", json!({"command": "npm run dev"})), result("t2", false, Some("srv"))];
+        assert_eq!(plan_after(&CLAUDE, &done).waiting_for(), None);
+    }
+
+    #[test]
+    fn shows_waiting_until_it_asks_or_goes_on() {
+        use claude::*;
+        use serde_json::json;
+        let projects = std::env::temp_dir().join(format!("float-waiting-{}", std::process::id()));
+        std::fs::create_dir_all(projects.join("app")).unwrap();
+        let file = projects.join("app").join("s1.jsonl");
+        let write = |rows: &[Value], age: Duration| {
+            std::fs::write(&file, rows.iter().map(|r| r.to_string() + "\n").collect::<String>()).unwrap();
+            std::fs::File::options().write(true).open(&file).unwrap().set_modified(std::time::SystemTime::now() - age).unwrap();
+        };
+        let said = |last: &str| [vec![ask("build it"), plan("x>."), call("t", "Bash", json!({"description": "Build the app"})), result("t", false, Some("job"))], end(last).to_vec()].concat();
+        let doing = |changes: Vec<Change>| changes.into_iter().map(|c| match c {
+            Change::Running { action, steps, .. } => format!("{} {}", action.unwrap_or_default(), marks(&steps)),
+            Change::Done { steps, .. } => format!("done {}", marks(&steps)),
+            other => format!("{other:?}"),
+        }).collect::<Vec<_>>();
+
+        let mut known = Known::default();
+        write(&said("I'll go on when it is built."), Duration::from_secs(60));
+        assert_eq!(doing(scan(&CLAUDE, &projects, &mut known)), ["Waiting for: Build the app x>."]);
+        // A long build is waited for, where a silent agent would be taken off.
+        write(&said("I'll go on when it is built."), QUIET * 2);
+        assert!(scan(&CLAUDE, &projects, &mut known).is_empty());
+        write(&said("It is building. Shall I publish it after?"), SETTLE);
+        assert_eq!(doing(scan(&CLAUDE, &projects, &mut Known { shown: known.shown, ..Default::default() })), ["done x>."]);
+        std::fs::remove_dir_all(&projects).unwrap();
+    }
+
+    #[test]
+    fn a_turn_that_is_over_leaves_nothing_halfway() {
+        use claude::*;
+        use serde_json::json;
+        let turn = |last: &str| [vec![ask("fix it"), plan(">..")], end(last).to_vec()].concat();
+        let mut over = plan_after(&CLAUDE, &turn("All fixed."));
+        assert_eq!((marks(&over.finished()).as_str(), &over.question), ("---", &None), "it forgot to tick them off");
+        let mut asks = plan_after(&CLAUDE, &turn("Both are done.\n\nShould I **push** it?"));
+        assert_eq!((marks(&asks.finished()).as_str(), asks.question.as_deref()), (">..", Some("Should I push it?")));
+
+        // The next request starts clean, unless it goes on with that list.
+        let mut rows = turn("All fixed.");
+        rows.push(ask("go on"));
+        assert!(plan_after(&CLAUDE, &rows).steps().is_empty());
+        rows.push(call("p", "mcp__ccd_turn__update_plan", json!({"done": [1], "start": 2})));
+        assert_eq!(marks(&plan_after(&CLAUDE, &rows).steps()), "x>.");
+    }
+
+    #[test]
+    fn an_api_error_is_not_done() {
+        use claude::*;
+        use serde_json::json;
+        let error = json!({"type": "assistant", "isApiErrorMessage": true, "message": {"stop_reason": "stop_sequence", "content": [{"type": "text", "text": "API Error: Can't reach the server"}]}});
+        assert_eq!(claude_state(&mut [error.clone(), ask("go")].into_iter()), Some(State::Failed("API Error: Can't reach the server".into())));
+        assert_eq!(marks(&plan_after(&CLAUDE, &[ask("go"), plan("x>."), error, ask("continue")]).steps()), "x>.", "it can pick up where it was");
+    }
+
+    #[test]
+    fn logs_what_an_agent_does() {
+        use claude::*;
+        use serde_json::json;
+        let lines = |plan: &Plan| -> Vec<String> {
+            plan.log.iter().map(|(_, l)| format!("{} {}{}", l.kind, l.text, if l.failed { " !" } else if l.ended_at.is_none() { " ..." } else { "" })).collect()
+        };
+        let mut say = end("**Found it.** The rest\nis detail").to_vec();
+        say.push(call("a", "Bash", json!({"command": "cargo test\ncargo build"})));
+        let rows = [vec![ask("fix it")], say, vec![
+            result("a", true, None),
+            call("b", "Grep", json!({"pattern": "fn main"})),
+            result("b", false, None),
+            plan("x"),
+            call("c", "mcp__Claude_Browser__preview_start", json!({"url": "http://localhost"})),
+        ]].concat();
+        assert_eq!(lines(&plan_after(&CLAUDE, &rows)), ["say Found it. The rest", "run Running cargo test !", "search Searching for fn main", "tool Using Claude Browser: preview start ..."]);
+        assert!(plan_after(&CLAUDE, &[rows, vec![ask("next")]].concat()).log.is_empty(), "a new request starts a new log");
+        assert_eq!(one_line(&"é".repeat(500)).chars().count(), LINE_CHARS);
+
+        let agy = |kind: &str, content: &str, calls: Value| json!({"type": kind, "status": "DONE", "created_at": "2026-11-30T15:33:43Z", "content": content, "tool_calls": calls});
+        let test = json!([{"name": "run_command", "args": {"toolAction": "\"Running the tests\""}}, {"name": "update_steps", "args": {"steps": [{"title": "Test", "status": "in_progress"}, {"title": "Ship", "status": "pending"}]}}]);
+        let mut rows = vec![agy("USER_INPUT", "test it", json!(null)), agy("PLANNER_RESPONSE", "", test), agy("GENERIC", "Tool is running as a background task with task id: conv/task-45\nTask Description: py", json!(null))];
+        rows.push(agy("PLANNER_RESPONSE", "I'll wait for the tests.", json!(null)));
+        let mut plan = plan_after(&ANTIGRAVITY, &rows);
+        assert_eq!(lines(&plan), ["run Running the tests ...", "say I'll wait for the tests."]);
+        assert_eq!(marks(&plan.finished()), ">.");
+        assert_eq!(plan.waiting_for(), Some("Running the tests"));
+        rows.push(agy("SYSTEM_MESSAGE", "content=Task id \"conv/task-45\" finished with result:\nCommand exited with code 0.", json!(null)));
+        let plan = plan_after(&ANTIGRAVITY, &rows);
+        assert_eq!((plan.waiting_for(), lines(&plan)[0].as_str()), (None, "run Running the tests"));
     }
 
     #[test]

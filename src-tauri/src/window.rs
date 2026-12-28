@@ -5,8 +5,8 @@
 //! a monitor thread makes the window click-through everywhere outside those
 //! regions, so the empty transparent area never blocks apps underneath.
 //!
-//! The same thread polls Focus Assist / fullscreen state and persists the
-//! window position after the user drags the island.
+//! The same thread polls the fullscreen state, tells the island when you are
+//! back, and persists the window position after the user drags the island.
 
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -34,6 +34,8 @@ const IDLE_TICK: Duration = Duration::from_millis(50);
 const HIDDEN_TICK: Duration = Duration::from_millis(100);
 const NEAR_MARGIN: f64 = 160.0; // logical px around the window
 const SYSTEM_POLL_EVERY: Duration = Duration::from_millis(500);
+/// This long without touching the PC counts as having been away.
+const AWAY_MS: u64 = 5 * 60_000;
 /// How long after the last move (with the mouse button up) a drag counts as over.
 const SETTLE_AFTER_MOVE: Duration = Duration::from_millis(60);
 /// Dropping the island's top within this many logical px of the screen's top
@@ -94,27 +96,10 @@ fn physical_width(app: &AppHandle) -> i32 {
     (WINDOW_WIDTH * scale).round() as i32
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-struct SystemState {
-    focus: &'static str,
-    fullscreen: bool,
-}
-
-fn query_system_state() -> SystemState {
-    use windows::Win32::UI::Shell::{
-        SHQueryUserNotificationState, QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP, QUNS_BUSY,
-        QUNS_PRESENTATION_MODE, QUNS_QUIET_TIME, QUNS_RUNNING_D3D_FULL_SCREEN,
-    };
+fn is_fullscreen() -> bool {
+    use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN};
     let state = unsafe { SHQueryUserNotificationState() };
-    let (focus, fullscreen) = match state {
-        Ok(QUNS_ACCEPTS_NOTIFICATIONS) | Ok(QUNS_APP) => ("normal", false),
-        Ok(QUNS_QUIET_TIME) => ("active", false),
-        Ok(QUNS_BUSY) | Ok(QUNS_RUNNING_D3D_FULL_SCREEN) | Ok(QUNS_PRESENTATION_MODE) => {
-            ("active", !foreground_is_desktop())
-        }
-        _ => ("unknown", false),
-    };
-    SystemState { focus, fullscreen }
+    matches!(state, Ok(QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)) && !foreground_is_desktop()
 }
 
 /// Milliseconds since the mouse or keyboard was last used, or None while the
@@ -144,10 +129,6 @@ fn foreground_is_desktop() -> bool {
         let class = String::from_utf16_lossy(&buf[..len.max(0) as usize]);
         class == "Progman" || class == "WorkerW"
     }
-}
-
-pub fn current_focus_status() -> &'static str {
-    query_system_state().focus
 }
 
 fn position_file(app: &AppHandle) -> Option<std::path::PathBuf> {
@@ -308,14 +289,41 @@ pub fn init(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Whether you could have seen the island, to tell you afterwards what you missed.
+struct Presence {
+    /// Unix ms of the last input while the island was in sight.
+    here_at: u64,
+    /// The island was hidden or the PC locked since.
+    missed: bool,
+}
+
+impl Presence {
+    /// `idle` as in [`user_idle_ms`]. When you are back: since when you were gone.
+    fn check(&mut self, now: u64, idle: Option<u32>, hidden: bool) -> Option<u64> {
+        let Some(idle) = idle.map(u64::from).filter(|_| !hidden) else {
+            self.missed = true;
+            return None;
+        };
+        if idle >= AWAY_MS {
+            return None;
+        }
+        let input = now.saturating_sub(idle);
+        let back = self.missed || input.saturating_sub(self.here_at) >= AWAY_MS;
+        let since = std::mem::replace(&mut self.here_at, input);
+        self.missed = false;
+        back.then_some(since)
+    }
+}
+
 fn monitor_loop(app: AppHandle, hwnd: isize) {
     let Some(window) = app.get_webview_window("main") else { return };
     let hwnd = HWND(hwnd);
     let mut inside = false;
     let mut peeking = false;
-    let mut system: Option<SystemState> = None;
+    let mut fullscreen = false;
     let mut hidden = false;
     let mut system_at: Option<Instant> = None;
+    let mut presence = Presence { here_at: crate::bridge::now_ms(), missed: false };
     let mut sleep = TICK;
 
     loop {
@@ -374,25 +382,20 @@ fn monitor_loop(app: AppHandle, hwnd: isize) {
             settle_after_move(&app, &window);
         }
 
-        // --- Focus Assist / fullscreen -------------------------------------
+        // --- Fullscreen -----------------------------------------------------
         if system_at.map_or(true, |t| t.elapsed() >= SYSTEM_POLL_EVERY) {
             system_at = Some(Instant::now());
-            let next = query_system_state();
-            if system.map(|s| s.focus) != Some(next.focus) {
-                dlog!("[WINDOW] focus status -> {}", next.focus);
-                let _ = app.emit(
-                    "focus-presence",
-                    crate::focus::FocusPresencePayload {
-                        status: next.focus.to_string(),
-                    },
-                );
+            fullscreen = is_fullscreen();
+            // `hidden` is still the last round's: the island is back on screen
+            // before it is told, and the click that hid it counts as being here.
+            if let Some(since) = presence.check(crate::bridge::now_ms(), user_idle_ms(), hidden) {
+                let _ = app.emit("island-back", since);
             }
-            system = Some(next);
         }
 
         let should_hide = state.user_hidden.load(Ordering::Relaxed)
             || (state.hide_in_fullscreen.load(Ordering::Relaxed)
-                && system.map(|s| s.fullscreen).unwrap_or(false));
+                && fullscreen);
         if should_hide != hidden {
             hidden = should_hide;
             dlog!("[WINDOW] hidden -> {}", hidden);
@@ -447,4 +450,31 @@ pub fn set_auto_hide_trigger(enabled: bool, state: tauri::State<'_, WindowState>
 #[tauri::command]
 pub fn reset_window_position(app: AppHandle) {
     reset_position(&app);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIN: u64 = 60_000;
+
+    #[test]
+    fn tells_when_you_are_back() {
+        let mut p = Presence { here_at: 0, missed: false };
+        assert_eq!(p.check(MIN, Some(0), false), None, "at work");
+        assert_eq!(p.check(4 * MIN, Some(3 * MIN as u32), false), None, "reading");
+        assert_eq!(p.check(20 * MIN, Some(19 * MIN as u32), false), None, "gone, not back yet");
+        assert_eq!(p.check(21 * MIN, Some(100), false), Some(MIN), "since the last time you touched it");
+        assert_eq!(p.check(21 * MIN + 500, Some(600), false), None, "told once");
+    }
+
+    #[test]
+    fn a_locked_pc_or_full_screen_counts_however_short() {
+        let mut p = Presence { here_at: MIN, missed: false };
+        assert_eq!(p.check(2 * MIN, None, false), None, "locked");
+        assert_eq!(p.check(3 * MIN, Some(10), false), Some(MIN));
+        assert_eq!(p.check(4 * MIN, Some(10), true), None, "full screen");
+        assert_eq!(p.check(20 * MIN, Some(9 * MIN as u32), false), None, "the video ended with nobody there");
+        assert_eq!(p.check(30 * MIN, Some(10), false), Some(3 * MIN - 10));
+    }
 }

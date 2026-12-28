@@ -10,6 +10,7 @@ import { MusicWaves } from "./MusicWaves";
 import { timeText, useClock } from "./clock";
 import { holidayOn } from "../../services/holidays";
 import { HolidayIcon } from "./HolidayIcon";
+import { partyYear, untilMidnight } from "./NewYear";
 import "./HomeView.css";
 
 interface HomeViewProps {
@@ -61,6 +62,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <span className="home-holiday">
                 <HolidayIcon icon={holiday.icon} size={15} />
                 {holiday.name}
+                {holiday.name === "New Year's Eve" && <span className="home-countdown">{partyYear(now)} in {untilMidnight(now)}</span>}
               </span>
             )}
           </div>

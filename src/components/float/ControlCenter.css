@@ -198,45 +198,29 @@ button.cc-badge {
   color: var(--float-text-secondary);
 }
 
-.cc-card-row {
-  display: grid;
-  grid-auto-columns: 1fr;
-  grid-auto-flow: column;
-  gap: 6px;
+.cc-battery {
+  flex-direction: row;
 }
 
-.cc-mini {
-  justify-content: center;
+.cc-badge.charging {
+  color: var(--green);
 }
 
-.cc-mini-value {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 13px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: var(--float-text-primary);
+.cc-gear {
+  margin-left: auto;
+  transition: background 0.15s ease;
 }
 
-.cc-mini-value .cc-icon {
-  width: 13px;
-  height: 13px;
+.cc-gear:hover {
+  background: rgba(255, 255, 255, 0.18);
 }
 
-.cc-mini-button {
-  border: none;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
+.cc-gear .cc-icon {
+  transition: transform 0.35s cubic-bezier(0.3, 1.4, 0.5, 1);
 }
 
-.cc-mini-button:hover {
-  background: rgba(255, 255, 255, 0.11);
-}
-
-.cc-mini-button.on .cc-mini-value {
-  color: #a78bfa;
+.cc-gear:hover .cc-icon {
+  transform: rotate(45deg);
 }
 
 .cc-badge.sun {
@@ -261,6 +245,7 @@ button.cc-badge {
 .float-shell.peeking .privacy-dots,
 .float-shell.peeking .winter,
 .float-shell.peeking .snow-cap,
+.float-shell.peeking .light-string,
 /* Its children: the bar's own opacity is set inline, by its entrance. */
 .float-shell.peeking .float-surface-top-bar > *,
 .float-shell.peeking .cc-column > :not(.cc-brightness) {

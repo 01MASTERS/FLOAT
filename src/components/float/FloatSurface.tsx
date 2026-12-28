@@ -10,12 +10,14 @@ import { TrayView } from "./TrayView";
 import { TasksView } from "./TasksView";
 import { TimerView } from "./TimerView";
 import { WeatherView } from "./WeatherView";
-import { FloatNotificationsView } from "./FloatNotificationsView";
+import { ActivityTab, FloatNotificationsView } from "./FloatNotificationsView";
 import { AgentsView } from "./AgentsView";
 import { ControlsView } from "./ControlCenter";
 import { SearchView } from "./SearchView";
 import { PasteView } from "./PasteView";
 import { WinterScene } from "./Winter";
+import { NewYearScene } from "./NewYear";
+import type { Season } from "../../services/messages";
 import { shouldShowWelcome, Welcome } from "./Welcome";
 import "./ui.css";
 import "./FloatSurface.css";
@@ -40,10 +42,9 @@ interface FloatSurfaceProps {
   onDismissMail?: (id: string) => void;
   /** The brightness slider is being dragged: show the screen behind the panel. */
   onPeek?: (peeking: boolean) => void;
-  focusActive?: boolean;
   /** A newer FLOAT that is out, or null. */
   newVersion?: string | null;
-  christmas?: boolean;
+  season?: Season | null;
   /** Switch to a tab from outside (the search hotkey); a new nonce re-applies it. */
   request?: SurfaceRequest | null;
   onTabChange?: (tab: SurfaceTab) => void;
@@ -56,6 +57,8 @@ export interface SurfaceRequest {
   forceWhatsNew?: boolean;
   /** Notifications: open the reply box of this one. */
   replyTo?: number;
+  /** Notifications: open on this tab. */
+  section?: ActivityTab;
 }
 
 export type SurfaceTab = "paste" | "search" | "home" | "calendar" | "tray" | "tasks" | "timer" | "weather" | "agents" | "notifications" | "controls";
@@ -100,9 +103,8 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
   onClearMail = () => {},
   onDismissMail = () => {},
   onPeek = () => {},
-  focusActive = false,
   newVersion = null,
-  christmas = false,
+  season = null,
   request = null,
   onTabChange,
 }) => {
@@ -244,6 +246,7 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
             onClearMail={onClearMail}
             onDismissMail={onDismissMail}
             replyTo={request?.replyTo}
+            section={request?.section}
             onOpenSettings={(section) => {
               openSettingsWindow(section);
               onCollapse();
@@ -263,7 +266,6 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
       case "controls":
         return (
           <ControlsView
-            focusActive={focusActive}
             onPeek={onPeek}
             onOpenSettings={() => {
               // Settings is its own window; the island steps aside.
@@ -275,9 +277,10 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
     }
   })();
 
+  const quietHome = activeTab === "home" && !welcome && !media?.hasMedia;
   return (
     <div className="float-surface-content island-glass">
-      {christmas && <WinterScene full={activeTab === "home" && !welcome && !media?.hasMedia} />}
+      {season && (season === "newYear" ? <NewYearScene full={quietHome} /> : <WinterScene full={quietHome} />)}
       <motion.div
         className="float-surface-top-bar"
         initial={{ opacity: 0, filter: "blur(10px)" }}

@@ -35,6 +35,12 @@ type Tip = { Icon: React.ElementType; title: string; text: string };
 
 /** What's new, per feature release. Patch releases have no entry, so they don't show it. */
 const WHATS_NEW: Record<string, Tip[]> = {
+  "3.5": [
+    { Icon: Play, title: "Only media you mean", text: "No more hover previews. Reels and Shorts are up to you: Settings › Island." },
+    { Icon: ListChecks, title: "See what your agent does", text: "A live line and a log in the Agents tab, and a popup when a run starts." },
+    { Icon: Bell, title: "Catch-up", text: "Back at your PC? One line tells you what you missed." },
+    { Icon: Sparkles, title: "Happy New Year", text: "Fireworks, fairy lights and a countdown from December 31." },
+  ],
   "3.4": [
     { Icon: KeyRound, title: "Copy a code in one tap", text: "Sign-in codes in WhatsApp, mail and other messages get a Copy button." },
     { Icon: Puzzle, title: "Setup in the island", text: "Three short steps that see for themselves when they're done." },

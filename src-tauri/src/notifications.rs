@@ -4,13 +4,20 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use windows::Foundation::TypedEventHandler;
 use windows::UI::Notifications::{UserNotificationChangedKind, UserNotificationChangedEventArgs};
+use crate::walread::{Cell, WalReader};
 use windows::UI::Notifications::Management::{
     UserNotificationListener, UserNotificationListenerAccessStatus,
 };
 
 pub struct NotificationState {
     pub active_ids: Arc<Mutex<HashSet<u32>>>,
+    /// Those Windows only shows and doesn't keep, such as a tray program's
+    /// balloon tips; newest first. FLOAT remembers them until it closes.
+    pub kept: Kept,
 }
+
+type Kept = Arc<Mutex<Vec<NotificationItem>>>;
+const KEPT_MAX: usize = 50;
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct NotificationItem {
@@ -229,23 +236,156 @@ pub struct ToastDbMetadata {
     pub icon_url: Option<String>,
     pub logo_file_path: Option<String>,
     pub reply: Option<ToastReply>,
+    /// Windows shows it once and doesn't keep it.
+    pub passing: bool,
+}
+
+fn toast_db_path() -> Option<std::path::PathBuf> {
+    Some(std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"Microsoft\Windows\Notifications\wpndatabase.db"))
+}
+
+/// Windows' own record of its notifications.
+fn open_toast_db() -> Option<rusqlite::Connection> {
+    rusqlite::Connection::open_with_flags(toast_db_path()?, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()
+}
+
+/// Sees every notification, also those that are gone again in a moment: a
+/// balloon tip is taken out of the record some 20 ms after it went in.
+struct ToastWatch {
+    db: rusqlite::Connection,
+    /// SQLite's count of changes by others: asking for it costs next to nothing.
+    version: i64,
+    wal: WalReader,
+    /// Where these are in a row: Id, HandlerId, Type, Payload, ArrivalTime.
+    columns: [usize; 5],
+    /// The last few seen: a row is often written more than once.
+    seen: Vec<i64>,
+}
+
+impl ToastWatch {
+    fn new() -> Option<Self> {
+        let db = open_toast_db()?;
+        let names: Vec<String> = db.prepare("PRAGMA table_info(Notification)").ok()?.query_map([], |r| r.get(1)).ok()?.flatten().collect();
+        let at = |name: &str| names.iter().position(|n| n == name);
+        let columns = [at("Id")?, at("HandlerId")?, at("Type")?, at("Payload")?, at("ArrivalTime")?];
+        Some(Self { version: Self::version(&db)?, wal: WalReader::new(&toast_db_path()?), columns, seen: Vec::new(), db })
+    }
+
+    fn version(db: &rusqlite::Connection) -> Option<i64> {
+        db.query_row("PRAGMA data_version", [], |r| r.get(0)).ok()
+    }
+
+    fn changed(&mut self) -> bool {
+        let now = Self::version(&self.db).unwrap_or(self.version);
+        std::mem::replace(&mut self.version, now) != now
+    }
+
+    /// New ones that Windows shows and then forgets.
+    fn passing(&mut self) -> Vec<NotificationItem> {
+        let [id, handler, kind, payload, at] = self.columns;
+        let mut items = Vec::new();
+        for row in self.wal.rows() {
+            let (Some(id), Some(handler), Some("toast"), Some(xml), Some(at)) = (
+                row.get(id).and_then(Cell::int),
+                row.get(handler).and_then(Cell::int),
+                row.get(kind).and_then(Cell::text),
+                row.get(payload).and_then(Cell::text),
+                row.get(at).and_then(Cell::int),
+            ) else {
+                continue;
+            };
+            if self.seen.contains(&id) || !is_passing(xml) {
+                continue;
+            }
+            self.seen.push(id);
+            let extra = self.seen.len().saturating_sub(KEPT_MAX);
+            self.seen.drain(..extra);
+            let sender = self.db.query_row(
+                "SELECT PrimaryId, (SELECT AssetValue FROM HandlerAssets WHERE HandlerId = ?1 AND AssetKey = 'DisplayName') FROM NotificationHandler WHERE RecordId = ?1",
+                [handler],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+            );
+            if let Ok((sender, name)) = sender {
+                items.extend(passing_item(id as u32, at, xml, &sender, name));
+            }
+        }
+        items
+    }
+}
+
+/// How Windows names a tray icon that shows a balloon tip, before its number.
+const TRAY_ICON: &str = "NotifyIconGeneratedAumid_";
+
+fn is_passing(xml: &str) -> bool {
+    xml.split('>').next().is_some_and(|toast| toast.contains("bannerOnly=\"true\""))
+}
+
+fn passing_item(id: u32, at: i64, xml: &str, sender: &str, name: Option<String>) -> Option<NotificationItem> {
+    if !is_passing(xml) {
+        return None;
+    }
+    let program = sender.strip_prefix(TRAY_ICON).and_then(tray_program);
+    let app_name = match &program {
+        Some(path) => crate::audioout::program_name(path),
+        None => name.unwrap_or_else(|| "App".into()),
+    };
+    let lines: Vec<String> = xml
+        .split("<text")
+        .skip(1)
+        .filter_map(|t| Some(decode_xml_entities(t.split_once('>')?.1.split("</text>").next()?).replace("&#xA;", "\n").replace("&#10;", "\n")))
+        .collect();
+    let line = |n: usize, max: usize| lines.get(n).map(|l| l.chars().take(max).collect()).unwrap_or_default();
+    Some(NotificationItem {
+        id,
+        app_name,
+        title: line(0, 120),
+        body: line(1, 240),
+        timestamp: (at / 10_000).saturating_sub(11_644_473_600_000) as u64,
+        app_id: Some(program.unwrap_or_else(|| sender.into())),
+        icon_url: None,
+        launch_args: None,
+        can_reply: false,
+        code: crate::otp::find(&lines.join("\n")),
+    })
+}
+
+/// The programs whose balloon tips came by. Only these may be started again
+/// by a click on one.
+static TRAY_PROGRAMS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The program behind a tray icon, by the number Windows gave the icon.
+fn tray_program(icon: &str) -> Option<String> {
+    use windows::core::HSTRING;
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+    use windows::Win32::UI::Shell::{SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+    let key = HSTRING::from(format!(r"Control Panel\NotifyIconSettings\{icon}"));
+    let mut buf = [0u16; 1024];
+    let mut bytes = std::mem::size_of_val(&buf) as u32;
+    unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, &key, &HSTRING::from("ExecutablePath"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut bytes)).ok().ok()?;
+    }
+    let mut path = String::from_utf16_lossy(&buf[..(bytes as usize / 2).saturating_sub(1)]);
+    // Program Files and the like are written as "{their id}\...".
+    if let Some((folder, rest)) = path.strip_prefix('{').and_then(|p| p.split_once('}')) {
+        let folder = unsafe {
+            let raw = SHGetKnownFolderPath(&parse_guid(folder)?, KF_FLAG_DEFAULT, None).ok()?;
+            let folder = raw.to_string();
+            CoTaskMemFree(Some(raw.0 as _));
+            folder.ok()?
+        };
+        path = format!("{folder}{rest}");
+    }
+    let mut known = TRAY_PROGRAMS.lock().ok()?;
+    if !known.contains(&path) {
+        known.push(path.clone());
+    }
+    Some(path)
 }
 
 fn get_toast_metadata_from_db(notification_id: u32) -> ToastDbMetadata {
     let mut meta = ToastDbMetadata::default();
-    let local_app_data = match std::env::var("LOCALAPPDATA") {
-        Ok(v) => v,
-        Err(_) => return meta,
-    };
-    let db_path = format!("{}\\Microsoft\\Windows\\Notifications\\wpndatabase.db", local_app_data);
-
-    let conn = match rusqlite::Connection::open_with_flags(
-        &db_path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
-    ) {
-        Ok(c) => c,
-        Err(_) => return meta,
-    };
+    let Some(conn) = open_toast_db() else { return meta };
 
     let mut stmt = match conn.prepare("SELECT Payload FROM Notification WHERE Id = ?1 LIMIT 1") {
         Ok(s) => s,
@@ -260,6 +400,7 @@ fn get_toast_metadata_from_db(notification_id: u32) -> ToastDbMetadata {
     if let Ok(xml_str) = String::from_utf8(payload_bytes) {
         meta.launch_args = extract_launch_attribute(&xml_str);
         meta.reply = extract_reply(&xml_str);
+        meta.passing = is_passing(&xml_str);
         if let Some(logo_uri) = extract_logo_override(&xml_str) {
             let (data_url, file_path) = logo_uri_to_data_url_and_path(&logo_uri);
             meta.icon_url = data_url;
@@ -734,6 +875,10 @@ fn extract_item(n: &windows::UI::Notifications::UserNotification) -> Option<Noti
     let body = lines.get(1).cloned().unwrap_or_default();
 
     let toast_meta = get_toast_metadata_from_db(id);
+    // On its way out already; ToastWatch keeps those.
+    if toast_meta.passing || raw_app_id.as_ref().is_some_and(|a| a.starts_with(TRAY_ICON)) {
+        return None;
+    }
     let launch_args = toast_meta.launch_args;
     let icon_url = toast_meta.icon_url;
     let logo_file_path = toast_meta.logo_file_path.as_deref();
@@ -826,6 +971,10 @@ fn cleared_payload() -> NotificationPresencePayload {
 }
 
 const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(1500);
+/// How often to see whether anything changed.
+const WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+/// Ask Windows itself now and then as well, should a change go unseen.
+const WATCHED_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
 const RECONCILE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(2500);
 const ACCESS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -833,6 +982,7 @@ async fn sync_with_listener(
     app: &AppHandle,
     listener: &UserNotificationListener,
     active_ids: &Arc<Mutex<HashSet<u32>>>,
+    kept: &Kept,
 ) {
     use windows::UI::Notifications::NotificationKinds;
 
@@ -844,6 +994,7 @@ async fn sync_with_listener(
         Err(_) => return,
     };
 
+    let kept = kept.lock().map_or(0, |k| k.len());
     let (added, removed, remaining) = {
         let Ok(mut ids) = active_ids.lock() else { return };
         let mut current = HashSet::new();
@@ -861,7 +1012,7 @@ async fn sync_with_listener(
         }
         let removed: Vec<u32> = ids.difference(&current).copied().collect();
         *ids = current;
-        (added, removed, ids.len())
+        (added, removed, ids.len() + kept)
     };
     drop(notifs);
 
@@ -878,46 +1029,50 @@ async fn sync_with_listener(
     }
 }
 
-/// Fallback for when NotificationChanged cannot be registered (it requires
-/// package identity, so unpackaged and dev builds always land here): diff
-/// the active toast list on an interval and emit the same events.
-async fn poll_notifications(
-    app: AppHandle,
-    listener: UserNotificationListener,
-    active_ids: Arc<Mutex<HashSet<u32>>>,
-) {
+/// Follow Windows' notifications. Its own events need package identity, so
+/// unpackaged and dev builds always live on this; packaged ones (`events`) only
+/// need it because Windows can drop Removed events on "Clear all" or
+/// sleep/wake, and never sends any for what it doesn't keep.
+async fn follow_notifications(app: AppHandle, listener: UserNotificationListener, active_ids: Arc<Mutex<HashSet<u32>>>, kept: Kept, events: bool) {
+    let mut watch = ToastWatch::new();
+    let interval = if events {
+        RECONCILE_INTERVAL
+    } else if watch.is_some() {
+        WATCHED_POLL_INTERVAL
+    } else {
+        POLL_INTERVAL
+    };
+    let mut synced = std::time::Instant::now();
     loop {
-        tokio::time::sleep(POLL_INTERVAL).await;
-        sync_with_listener(&app, &listener, &active_ids).await;
-    }
-}
-
-/// Even when NotificationChanged is registered, Windows can drop Removed events
-/// on Action Center "Clear all" or sleep/wake. Only query Windows while we
-/// believe at least one notification is active, so idle overhead is zero.
-async fn reconcile_notifications(
-    app: AppHandle,
-    listener: UserNotificationListener,
-    active_ids: Arc<Mutex<HashSet<u32>>>,
-) {
-    loop {
-        tokio::time::sleep(RECONCILE_INTERVAL).await;
-        let has_any = active_ids.lock().map(|ids| !ids.is_empty()).unwrap_or(false);
-        if !has_any {
-            continue;
+        tokio::time::sleep(if watch.is_some() { WATCH_INTERVAL } else { interval }).await;
+        let changed = watch.as_mut().is_some_and(|w| w.changed());
+        if changed {
+            for item in watch.as_mut().map(|w| w.passing()).unwrap_or_default() {
+                dlog!("[NOTIFICATIONS] kept {} from {}", item.id, item.app_name);
+                if let Ok(mut kept) = kept.lock() {
+                    kept.insert(0, item.clone());
+                    kept.truncate(KEPT_MAX);
+                }
+                let _ = app.emit("notification-presence", added_payload(Some(item)));
+            }
         }
-        sync_with_listener(&app, &listener, &active_ids).await;
+        let due = synced.elapsed() >= interval && !(events && active_ids.lock().is_ok_and(|ids| ids.is_empty()));
+        if due || (changed && !events) {
+            synced = std::time::Instant::now();
+            sync_with_listener(&app, &listener, &active_ids, &kept).await;
+        }
     }
 }
 
 pub fn init(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let active_ids = Arc::new(Mutex::new(HashSet::<u32>::new()));
-    app.manage(NotificationState { active_ids: active_ids.clone() });
+    let kept = Kept::default();
+    app.manage(NotificationState { active_ids: active_ids.clone(), kept: kept.clone() });
     let app_handle = app.handle().clone();
 
     // Spawn listener initialization in a background tokio task
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = setup_notification_listener(app_handle, active_ids).await {
+        if let Err(e) = setup_notification_listener(app_handle, active_ids, kept).await {
             crate::elog!("[NOTIFICATIONS] Initialization error: {:?}", e);
         }
     });
@@ -928,6 +1083,7 @@ pub fn init(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 async fn setup_notification_listener(
     app: AppHandle,
     active_ids: Arc<Mutex<HashSet<u32>>>,
+    kept: Kept,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     dlog!("[NOTIFICATIONS] Initializing Windows UserNotificationListener...");
 
@@ -1008,6 +1164,7 @@ async fn setup_notification_listener(
     // Register NotificationChanged handler
     let app_clone = app.clone();
     let active_ids_clone = active_ids.clone();
+    let kept_clone = kept.clone();
     let listener_clone = listener.clone();
 
     let handler = TypedEventHandler::<UserNotificationListener, UserNotificationChangedEventArgs>::new(
@@ -1032,8 +1189,11 @@ async fn setup_notification_listener(
                         UserNotificationChangedKind::Removed => {
                             dlog!("[NOTIFICATIONS] Windows notification REMOVED (id: {})", id);
                             let remaining_count = if let Ok(mut ids) = active_ids_clone.lock() {
-                                ids.remove(&id);
-                                ids.len()
+                                // Windows lets go of one that is kept here.
+                                if !ids.remove(&id) {
+                                    return Ok(());
+                                }
+                                ids.len() + kept_clone.lock().map_or(0, |k| k.len())
                             } else {
                                 0
                             };
@@ -1054,14 +1214,14 @@ async fn setup_notification_listener(
     match listener.NotificationChanged(&handler) {
         Ok(token) => {
             dlog!("[NOTIFICATIONS] NotificationChanged event listener successfully registered (token: {:?})", token);
-            tauri::async_runtime::spawn(reconcile_notifications(app, listener, active_ids));
+            tauri::async_runtime::spawn(follow_notifications(app, listener, active_ids, kept, true));
         }
         Err(e) => {
             dlog!(
                 "[NOTIFICATIONS] NotificationChanged unavailable ({:?}); falling back to polling",
                 e
             );
-            tauri::async_runtime::spawn(poll_notifications(app, listener, active_ids));
+            tauri::async_runtime::spawn(follow_notifications(app, listener, active_ids, kept, false));
         }
     }
 
@@ -1088,9 +1248,13 @@ pub fn remove_notification(
             eprintln!("[NOTIFICATIONS] RemoveNotification({}) error: {:?}", id, e);
         }
     }
-    if let Ok(mut ids) = state.active_ids.lock() {
-        if ids.remove(&id) {
-            let _ = app.emit("notification-presence", removed_payload(id, ids.len()));
+    if let (Ok(mut ids), Ok(mut kept)) = (state.active_ids.lock(), state.kept.lock()) {
+        let before = ids.len() + kept.len();
+        ids.remove(&id);
+        kept.retain(|i| i.id != id);
+        let left = ids.len() + kept.len();
+        if left < before {
+            let _ = app.emit("notification-presence", removed_payload(id, left));
         }
     }
     Ok(())
@@ -1155,6 +1319,11 @@ pub fn open_notification_app(
 
     let clean_aumid = app_id.as_deref().unwrap_or("").trim();
     let args_str = launch_args.as_deref().unwrap_or("").trim();
+
+    // A balloon tip can't be answered: its program opens itself when started again.
+    if TRAY_PROGRAMS.lock().is_ok_and(|known| known.iter().any(|p| p == clean_aumid)) && win32_shell_open(clean_aumid, None) {
+        return Ok(());
+    }
 
     // 1. Try COM INotificationActivationCallback if the app registers a ToastActivatorCLSID (e.g. WhatsApp, Slack)
     if !clean_aumid.is_empty() {
@@ -1260,21 +1429,18 @@ pub async fn clear_all_notifications(
         }
 
         // Also check wpndatabase.db for any remaining active toasts and remove them
-        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-            let db_path = format!("{}\\Microsoft\\Windows\\Notifications\\wpndatabase.db", local_app_data);
-            if let Ok(conn) = rusqlite::Connection::open_with_flags(
-                &db_path,
-                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
-            ) {
-                if let Ok(mut stmt) = conn.prepare("SELECT Id FROM Notification WHERE Type = 'toast'") {
-                    if let Ok(rows) = stmt.query_map([], |row| row.get::<_, u32>(0)) {
-                        for id in rows.flatten() {
-                            let _ = listener.RemoveNotification(id);
-                        }
+        if let Some(conn) = open_toast_db() {
+            if let Ok(mut stmt) = conn.prepare("SELECT Id FROM Notification WHERE Type = 'toast'") {
+                if let Ok(rows) = stmt.query_map([], |row| row.get::<_, u32>(0)) {
+                    for id in rows.flatten() {
+                        let _ = listener.RemoveNotification(id);
                     }
                 }
             }
         }
+    }
+    if let Ok(mut kept) = state.kept.lock() {
+        kept.clear();
     }
     if let Ok(mut ids) = state.active_ids.lock() {
         ids.clear();
@@ -1288,10 +1454,11 @@ pub async fn get_active_notifications(
     state: tauri::State<'_, NotificationState>,
     app: AppHandle,
 ) -> Result<Vec<NotificationItem>, String> {
+    let kept = state.kept.lock().map(|k| k.clone()).unwrap_or_default();
     if let Ok(listener) = UserNotificationListener::Current() {
         if let Ok(op) = listener.GetNotificationsAsync(windows::UI::Notifications::NotificationKinds::Toast) {
             if let Ok(notifs) = op.await {
-                let mut items = Vec::new();
+                let mut items = kept;
                 let mut current = HashSet::new();
                 for n in notifs {
                     if let Some(item) = extract_item(&n) {
@@ -1307,14 +1474,14 @@ pub async fn get_active_notifications(
                 } else {
                     false
                 };
-                if became_empty {
+                if became_empty && items.is_empty() {
                     let _ = app.emit("notification-presence", cleared_payload());
                 }
                 return Ok(items);
             }
         }
     }
-    Ok(Vec::new())
+    Ok(kept)
 }
 
 #[cfg(test)]
@@ -1330,6 +1497,18 @@ mod tests {
         // Buttons only (a snooze list is an input too), or a box nothing sends.
         assert_eq!(extract_reply(r#"<actions><input id="s" type="selection"/><action content="Snooze" hint-inputId="s" arguments="z"/></actions>"#), None);
         assert_eq!(extract_reply(r#"<actions><input id="b" type="text"/><action content="Mute" arguments="m"/></actions>"#), None);
+    }
+
+    #[test]
+    fn reads_a_balloon_tip() {
+        // As Windows writes one down.
+        let xml = r#"<toast bannerOnly="true"><visual><binding template="ToastImageAndText02"><image id="1" src="file:///C:\a.png"/><text id="1">Time for a break</text><text id="2">You&apos;ve been at it for 1 h &amp; 5 min.</text></binding></visual></toast>"#;
+        let item = passing_item(7, 134_114_760_000_000_000, xml, "Some.App", Some("Wellbeing".into())).unwrap();
+        assert_eq!((item.title.as_str(), item.body.as_str()), ("Time for a break", "You've been at it for 1 h & 5 min."));
+        assert_eq!((item.app_name.as_str(), item.timestamp), ("Wellbeing", 1_767_002_400_000));
+        let stays = xml.replace(r#" bannerOnly="true""#, "").replace("Time for", r#"bannerOnly="true""#);
+        assert!(passing_item(8, 0, &stays, "Some.App", None).is_none(), "Windows keeps this one itself");
+        assert_eq!(tray_program("0"), None);
     }
 
     /// Reads (never activates) what this PC's Chrome registered, if it's here.
