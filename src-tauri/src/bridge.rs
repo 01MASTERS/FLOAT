@@ -2,6 +2,7 @@
 //! 1. FLOAT Companion Chrome Extension (multi-tab media, live streams, downloads, Gmail)
 //! 2. Task and build status pushed by scripts (`POST /api/tasks/sync`);
 //!    Antigravity's and Claude Code's own tasks are detected by `agents.rs`
+//! 3. Claude Code's permission requests, answered on the island (`asks.rs`)
 //!
 //! Uses a blocking `std::net::TcpListener` with zero busy polling. The browser
 //! vouches for the extension: it stamps every request with the sender's origin,
@@ -629,6 +630,11 @@ fn handle_client(mut stream: TcpStream, app: AppHandle, state: Arc<BridgeState>)
             let _ = app.emit("mail-changed", mail);
             write_response(&mut stream, "200 OK", r#"{"ok":true}"#, origin);
         }
+        ("POST", crate::asks::PATH) => {
+            let answer = crate::asks::wait_for_answer(&app, &body, &stream);
+            write_response(&mut stream, "200 OK", &answer, origin);
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
         ("POST", "/api/tasks/sync") => {
             let Ok(req) = serde_json::from_slice::<TasksSyncRequest>(&body) else {
                 write_response(&mut stream, "400 Bad Request", r#"{"error":"bad json"}"#, origin);
@@ -793,6 +799,14 @@ pub fn init(app: &mut tauri::App) {
                 }
             }
         });
+}
+
+/// What scripts and Claude Code's hook show to be let in; None while nothing listens.
+pub fn token(app: &AppHandle) -> Option<String> {
+    let state = app.try_state::<Arc<BridgeState>>()?;
+    let listening = state.running.load(Ordering::Relaxed);
+    let token = state.token.lock().ok()?.clone();
+    (listening && !token.is_empty()).then_some(token)
 }
 
 pub fn extension_recently_active(app: &AppHandle) -> bool {

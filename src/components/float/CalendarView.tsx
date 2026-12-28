@@ -1,17 +1,17 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Calendar, CalendarDays, RefreshCw } from "lucide-react";
+import { Cake, RefreshCw } from "lucide-react";
 import {
   CalendarDayGroup,
   extractMeetingLink,
   forceRefreshCalendar,
-  formatEventTimeRange,
   formatRelativeStatus,
   getEventOpenUrl,
   groupEventsByDate,
   useCalendarStore,
 } from "../../services/calendar";
 import { CalendarEvent, openBrowserUrl } from "../../platform";
+import { wishUrl } from "../../services/birthdays";
 import "./CalendarView.css";
 
 export interface CalendarViewProps {
@@ -20,6 +20,17 @@ export interface CalendarViewProps {
 }
 
 type CalendarFilter = "all" | "meetings" | "birthdays" | "tasks";
+const FILTERS: [CalendarFilter, string][] = [
+  ["all", "All"],
+  ["meetings", "Events"],
+  ["birthdays", "Birthdays"],
+  ["tasks", "Tasks"],
+];
+
+const accentOf = (event: CalendarEvent) =>
+  event.feedColor || (event.kind === "birthday" ? "var(--orange)" : event.kind === "task" ? "var(--focus)" : "var(--tint)");
+
+const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
 export const CalendarView: React.FC<CalendarViewProps> = ({
   onOpenTasks,
@@ -47,7 +58,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   }, [events, filter]);
 
   // Which calendar an event is from only matters with several.
-  const showFeed = new Set(filteredEvents.map((e) => e.feedLabel).filter(Boolean)).size > 1;
+  const showFeed = new Set(filteredEvents.filter((e) => e.kind !== "birthday").map((e) => e.feedLabel).filter(Boolean)).size > 1;
   const dayGroups: CalendarDayGroup[] = useMemo(
     () => groupEventsByDate(filteredEvents, nowMs),
     [filteredEvents, nowMs]
@@ -68,172 +79,183 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     [events, nowMs]
   );
 
-  const handleRefresh = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    forceRefreshCalendar();
+  const isFree = filter === "all" || events.length === 0;
+
+  // The days the list shows right now are lit in the month.
+  const agendaRef = useRef<HTMLDivElement>(null);
+  const [inView, setInView] = useState<ReadonlySet<string>>(new Set());
+  const days = dayGroups.map((g) => g.id).join();
+  useEffect(() => {
+    const agenda = agendaRef.current;
+    if (!agenda) return setInView(new Set());
+    const seen = new Set<string>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const { target, isIntersecting } of entries) seen[isIntersecting ? "add" : "delete"]((target as HTMLElement).dataset.day!);
+        setInView(new Set(seen));
+      },
+      // A day counts once its first event is there, not just its heading.
+      { root: agenda, rootMargin: "-30px 0px" }
+    );
+    agenda.querySelectorAll("[data-day]").forEach((day) => observer.observe(day));
+    return () => observer.disconnect();
+  }, [days]);
+
+  const goTo = (id: string) => {
+    const day = agendaRef.current?.querySelector<HTMLElement>(`[data-day="${id}"]`);
+    if (!day) return;
+    agendaRef.current?.scrollTo({ top: day.offsetTop });
+    day.animate({ background: ["var(--fill-3)", "transparent"] }, 900);
   };
 
   return (
     <div className="view calendar-view">
-      <div className="view-header calendar-header">
-        <span className="view-title">Calendar</span>
-        {events.length > 0 && (
-          <div className="segmented calendar-filter" role="tablist" aria-label="Filter calendar">
+      <Month nowMs={nowMs} groups={dayGroups} inView={inView} onPick={goTo} />
+      <div className="calendar-side">
+        {hasFeedsConfigured && (
+          <div className="view-header calendar-header">
+            {events.length > 0 && (
+              <div className="segmented calendar-filter" role="tablist" aria-label="Filter calendar">
+                {FILTERS.filter(([f]) => (f !== "birthdays" || counts.birthdays > 0) && (f !== "tasks" || counts.tasks > 0)).map(([f, label]) => (
+                  <button
+                    key={f}
+                    type="button"
+                    role="tab"
+                    aria-selected={filter === f}
+                    className={filter === f ? "active" : ""}
+                    onClick={() => setFilter(f)}
+                    data-no-drag="true"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
             <button
               type="button"
-              role="tab"
-              aria-selected={filter === "all"}
-              className={filter === "all" ? "active" : ""}
-              onClick={() => setFilter("all")}
+              className="calendar-refresh-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                forceRefreshCalendar();
+              }}
+              disabled={isLoading}
               data-no-drag="true"
+              aria-label="Refresh calendar feeds"
+              title="Refresh calendar"
             >
-              All
+              <RefreshCw size={12.5} strokeWidth={2.2} className={isLoading ? "spin" : ""} />
             </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={filter === "meetings"}
-              className={filter === "meetings" ? "active" : ""}
-              onClick={() => setFilter("meetings")}
-              data-no-drag="true"
-            >
-              Events
-            </button>
-            {counts.birthdays > 0 && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={filter === "birthdays"}
-                className={filter === "birthdays" ? "active" : ""}
-                onClick={() => setFilter("birthdays")}
-                data-no-drag="true"
-              >
-                Birthdays
-              </button>
-            )}
-            {counts.tasks > 0 && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={filter === "tasks"}
-                className={filter === "tasks" ? "active" : ""}
-                onClick={() => setFilter("tasks")}
-                data-no-drag="true"
-              >
-                Tasks
-              </button>
-            )}
           </div>
         )}
-        {hasFeedsConfigured && <button
-          type="button"
-          className={`calendar-refresh-btn ${isLoading ? "loading" : ""}`}
-          onClick={handleRefresh}
-          disabled={isLoading}
-          data-no-drag="true"
-          aria-label="Refresh calendar feeds"
-          title="Refresh calendar"
-        >
-          <RefreshCw size={12.5} strokeWidth={2.2} className={isLoading ? "spin" : ""} />
-        </button>}
-      </div>
 
-      {!hasFeedsConfigured ? (
-        <div className="view-empty calendar-empty-welcome">
-          <div className="calendar-empty-icon">
-            <Calendar size={24} strokeWidth={1.6} />
+        {!hasFeedsConfigured ? (
+          <div className="calendar-empty">
+            <span className="calendar-empty-title">Connect your calendar</span>
+            <span>Paste the private link of your Google, Outlook or iCloud calendar in Settings, and what's coming up shows here.</span>
+            <button
+              type="button"
+              className="calendar-empty-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenSettings();
+              }}
+              data-no-drag="true"
+            >
+              Open Settings
+            </button>
           </div>
-          <div className="calendar-empty-title">No calendars connected</div>
-          <div className="calendar-empty-desc">
-            Add your Google Calendar, Outlook, or iCloud private ICS link in Settings to see events here.
+        ) : filteredEvents.length === 0 ? (
+          <div className="calendar-empty">
+            <span className="calendar-empty-title">{isFree ? "Nothing coming up" : `No ${filter === "meetings" ? "events" : filter} coming up`}</span>
+            <span>{isFree ? "The next 30 days are free." : "Choose All to see the rest."}</span>
           </div>
-          <button
-            type="button"
-            className="calendar-empty-btn"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenSettings();
-            }}
-            data-no-drag="true"
-          >
-            Open Settings
-          </button>
-        </div>
-      ) : filteredEvents.length === 0 ? (
-        <div className="view-empty calendar-empty-schedule">
-          <div className="calendar-empty-icon">
-            <CalendarDays size={24} strokeWidth={1.6} />
-          </div>
-          <div className="calendar-empty-title">
-            {filter === "all" ? "Clear schedule" : `No ${filter} upcoming`}
-          </div>
-          <div className="calendar-empty-desc">
-            {filter === "all"
-              ? "Nothing scheduled in the next 30 days."
-              : "Try switching back to All to see everything."}
-          </div>
-        </div>
-      ) : (
-        <div className="calendar-columns">
-        <TodayPanel nowMs={nowMs} next={next} />
-        <div className="calendar-agenda-stream" data-no-drag="true">
-          <AnimatePresence initial={false}>
-            {dayGroups.map((group) => {
-              const items = [...group.allDayEvents, ...group.timedEvents];
-              return (
-                <section key={group.id} className="calendar-day-section">
-                  <div className="calendar-date-header">
-                    <span className={group.diffDays <= 0 ? "today" : ""}>{group.title}</span>
-                  </div>
-
-                  <div className="calendar-day-items">
-                    {items.map((event, idx) => (
-                      <CalendarEventRow
-                        place={filteredEvents.indexOf(event)}
-                        key={`${event.kind}-${event.start}-${event.title}-${idx}`}
-                        event={event}
-                        nowMs={nowMs}
-                        today={group.diffDays <= 0}
-                        showFeed={showFeed}
-                        onOpenTasks={onOpenTasks}
-                      />
-                    ))}
-                  </div>
+        ) : (
+          <div ref={agendaRef} className="calendar-agenda" data-no-drag="true">
+            <AnimatePresence initial={false}>
+              {dayGroups.map((group) => (
+                <section key={group.id} data-day={group.id} className="calendar-day">
+                  <span className={`calendar-day-title ${group.diffDays <= 0 ? "today" : ""}`}>{group.title}</span>
+                  {[...group.allDayEvents, ...group.timedEvents].map((event, idx) => (
+                    <CalendarEventRow
+                      place={filteredEvents.indexOf(event)}
+                      key={`${event.kind}-${event.start}-${event.title}-${idx}`}
+                      event={event}
+                      nowMs={nowMs}
+                      today={group.diffDays <= 0}
+                      isNext={event === next}
+                      showFeed={showFeed}
+                      onOpenTasks={onOpenTasks}
+                    />
+                  ))}
                 </section>
-              );
-            })}
-          </AnimatePresence>
-        </div>
-        </div>
-      )}
+              ))}
+            </AnimatePresence>
+          </div>
+        )}
+      </div>
     </div>
   );
 };
 
-/** Today's date, and what comes next, whatever the list is scrolled to. */
-const TodayPanel: React.FC<{ nowMs: number; next: CalendarEvent | null }> = ({ nowMs, next }) => {
+/** The first day of the week here: 0 is Sunday. */
+function weekStart(): number {
+  const locale = new Intl.Locale(navigator.language) as Intl.Locale & { getWeekInfo?: () => { firstDay: number }; weekInfo?: { firstDay: number } };
+  return ((locale.getWeekInfo?.() ?? locale.weekInfo)?.firstDay ?? 1) % 7;
+}
+
+/** Five weeks from this one on: the 30 days that FLOAT reads. A day with dots takes the list there. */
+const Month: React.FC<{ nowMs: number; groups: CalendarDayGroup[]; inView: ReadonlySet<string>; onPick: (id: string) => void }> = ({ nowMs, groups, inView, onPick }) => {
   const today = new Date(nowMs);
-  const link = next && extractMeetingLink(next);
+  const back = (today.getDay() - weekStart() + 7) % 7;
+  const cells = Array.from({ length: 35 }, (_, i) => new Date(today.getFullYear(), today.getMonth(), today.getDate() - back + i));
+  const monthOf = (d: Date) => d.toLocaleDateString([], { month: "long" });
+  const [first, last] = [monthOf(today), monthOf(cells[34])];
   return (
-    <aside className="calendar-today">
-      <span className="calendar-today-weekday">{today.toLocaleDateString([], { weekday: "long" })}</span>
-      <span className="calendar-today-date">{today.getDate()}</span>
-      {next ? (
-        <button
-          type="button"
-          className="calendar-next"
-          onClick={() => openBrowserUrl(link?.url ?? getEventOpenUrl(next))}
-          title={link ? `Open ${link.label}` : next.title}
-          data-no-drag="true"
-        >
-          <span className="calendar-next-when">{formatRelativeStatus(next, nowMs)}</span>
-          <span className="calendar-next-title">{next.title}</span>
-          {link && <span className="calendar-next-link">{link.label}</span>}
-        </button>
-      ) : (
-        <span className="calendar-next-title none">Nothing coming up</span>
-      )}
-    </aside>
+    <div className="calendar-month">
+      <span className="view-title calendar-month-title">{first === last ? first : `${first} – ${last}`}</span>
+      <div className="calendar-grid">
+        {cells.slice(0, 7).map((d) => (
+          <span key={d.getDay()} className="calendar-weekday" aria-hidden="true">
+            {d.toLocaleDateString([], { weekday: "narrow" })}
+          </span>
+        ))}
+        {cells.map((d, i) => {
+          const id = `day-${d.getTime()}`;
+          const group = groups.find((g) => g.id === id);
+          const events = group ? [...group.allDayEvents, ...group.timedEvents] : [];
+          const className = `calendar-cell ${i < back ? "past" : i === back ? "today" : ""} ${inView.has(id) ? "in-view" : ""}`;
+          if (!group) {
+            return (
+              <span key={id} className={className} aria-hidden={i !== back} aria-current={i === back ? "date" : undefined}>
+                <span className="calendar-number">{d.getDate()}</span>
+              </span>
+            );
+          }
+          return (
+            <button
+              key={id}
+              type="button"
+              className={className}
+              onClick={(e) => {
+                e.stopPropagation();
+                onPick(id);
+              }}
+              data-no-drag="true"
+              aria-current={i === back ? "date" : undefined}
+              aria-label={`${d.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}: ${events.map((e) => e.title).join(", ")}`}
+              title={events.map((e) => e.title).join("\n")}
+            >
+              <span className="calendar-number">{d.getDate()}</span>
+              <span className="calendar-dots">
+                {[...new Set(events.map(accentOf))].slice(0, 3).map((color) => (
+                  <span key={color} style={{ background: color }} />
+                ))}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 };
 
@@ -243,6 +265,8 @@ interface CalendarEventRowProps {
   event: CalendarEvent;
   nowMs: number;
   today: boolean;
+  /** The next one with a time. */
+  isNext: boolean;
   showFeed: boolean;
   onOpenTasks: () => void;
 }
@@ -252,6 +276,7 @@ const CalendarEventRow: React.FC<CalendarEventRowProps> = ({
   event,
   nowMs,
   today,
+  isNext,
   showFeed,
   onOpenTasks,
 }) => {
@@ -261,9 +286,9 @@ const CalendarEventRow: React.FC<CalendarEventRowProps> = ({
   const isOngoing = !event.allDay && event.start <= nowMs && event.end > nowMs;
   const link = extractMeetingLink(event);
 
-  const accentColor =
-    event.feedColor ||
-    (isBirthday ? "var(--orange)" : isTask ? "var(--focus)" : "var(--tint)");
+  // On other days the day's heading says when.
+  const status = today && !isAllDay ? formatRelativeStatus(event, nowMs) : null;
+  const sub = isBirthday ? (/birthday/i.test(event.title) ? "" : "Birthday") : [status, showFeed && event.feedLabel].filter(Boolean).join(" · ");
 
   const handleOpenEvent = (e?: React.MouseEvent | React.KeyboardEvent) => {
     e?.stopPropagation();
@@ -282,7 +307,7 @@ const CalendarEventRow: React.FC<CalendarEventRowProps> = ({
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, scale: 0.97 }}
       transition={{ duration: 0.18, ease: [0.32, 0.72, 0, 1] }}
-      className={`calendar-event-row ${isTask ? "is-task" : ""} ${isBirthday ? "is-birthday" : ""} ${isOngoing ? "is-ongoing" : ""}`}
+      className={`calendar-event ${isOngoing ? "ongoing" : isNext ? "next" : ""}`}
       onClick={handleOpenEvent}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
@@ -299,15 +324,23 @@ const CalendarEventRow: React.FC<CalendarEventRowProps> = ({
           : `${event.title} (Open in Google Calendar)`
       }
     >
-      <span className="calendar-row-stripe" style={{ backgroundColor: accentColor }} />
-
-      <div className="calendar-event-main">
+      <span className="calendar-time">
+        {isBirthday ? (
+          <Cake size={17} strokeWidth={1.9} color={accentOf(event)} />
+        ) : isAllDay ? (
+          "All day"
+        ) : (
+          <>
+            {clock(event.start)}
+            <span>{clock(event.end)}</span>
+          </>
+        )}
+      </span>
+      <span className="calendar-stripe" style={{ background: accentOf(event) }} />
+      <span className="calendar-event-main">
         <span className="calendar-event-title">{event.title}</span>
-        <span className="calendar-event-sub">
-          {isBirthday ? "Birthday" : formatEventTimeRange(event)}
-          {showFeed && event.feedLabel ? ` · ${event.feedLabel}` : ""}
-        </span>
-      </div>
+        {sub && <span className="calendar-event-sub">{sub}</span>}
+      </span>
 
       {link ? (
         <button
@@ -322,12 +355,20 @@ const CalendarEventRow: React.FC<CalendarEventRowProps> = ({
         >
           {link.label}
         </button>
-      ) : (
-        // On other days it would only repeat the day's heading.
-        today && !isAllDay && !isBirthday && (
-          <span className={`calendar-relative ${isOngoing ? "ongoing" : ""}`}>{formatRelativeStatus(event, nowMs)}</span>
-        )
-      )}
+      ) : isBirthday && today ? (
+        <button
+          type="button"
+          className="calendar-link"
+          onClick={(e) => {
+            e.stopPropagation();
+            openBrowserUrl(wishUrl(event.title));
+          }}
+          data-no-drag="true"
+          title="Opens WhatsApp with a wish; you choose the chat and press send"
+        >
+          Send a wish
+        </button>
+      ) : null}
     </motion.div>
   );
 };

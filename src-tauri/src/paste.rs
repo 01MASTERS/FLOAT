@@ -34,6 +34,15 @@ fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
     }
 }
 
+/// Press a shortcut: all of them down, a moment for programs that only look
+/// now and then (OBS does), and up again.
+pub fn press_keys(keys: &[VIRTUAL_KEY]) {
+    let send = |inputs: Vec<INPUT>| unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+    send(keys.iter().map(|&k| key(k, false)).collect());
+    std::thread::sleep(Duration::from_millis(80));
+    send(keys.iter().rev().map(|&k| key(k, true)).collect());
+}
+
 /// Focus the remembered window and press Ctrl+V there. False if there's no
 /// window to go back to (the item is still on the clipboard).
 fn paste_into_target() -> bool {

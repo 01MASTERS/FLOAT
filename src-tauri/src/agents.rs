@@ -767,7 +767,7 @@ fn watch(app: AppHandle, agent: Agent, root: PathBuf) {
     }
 }
 
-fn home() -> PathBuf {
+pub fn home() -> PathBuf {
     std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default()
 }
 

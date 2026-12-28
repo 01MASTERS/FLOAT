@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, CheckCircle2, X } from "lucide-react";
+import { BellRing, Check, CheckCircle2, X } from "lucide-react";
+import { parseWhen, whenText } from "../../services/when";
 import { Task, taskList, useTasks } from "../../activities/tasksStore";
 import { NotesView } from "./NotesView";
 import "./TasksView.css";
@@ -24,6 +25,7 @@ export const TasksView: React.FC<{ mode?: TasksMode; noteId?: string | null }> =
   const tasks = useTasks();
   const [draft, setDraft] = useState("");
   const [mode, setModeState] = useState<TasksMode>(() => requested ?? loadMode());
+  const draftDue = parseWhen(draft, new Date()).due;
   const open = tasks.filter((t) => !t.done);
   const done = tasks.filter((t) => t.done);
 
@@ -74,7 +76,8 @@ export const TasksView: React.FC<{ mode?: TasksMode; noteId?: string | null }> =
       return;
     }
     if (trimmed !== task.title) {
-      taskList.updateTitle(task.id, trimmed);
+      const { title, due } = parseWhen(trimmed, new Date());
+      taskList.updateTask(task.id, due ? { title, due, reminded: false } : { title });
     }
     cancelEdit();
   };
@@ -137,9 +140,9 @@ export const TasksView: React.FC<{ mode?: TasksMode; noteId?: string | null }> =
             className="task-add"
             onSubmit={(e) => {
               e.preventDefault();
-              const clean = draft.trim();
-              if (!clean) return;
-              taskList.add(clean);
+              const { title, due } = parseWhen(draft, new Date());
+              if (!title) return;
+              taskList.add(title, due ?? undefined);
               setDraft("");
             }}
           >
@@ -147,11 +150,17 @@ export const TasksView: React.FC<{ mode?: TasksMode; noteId?: string | null }> =
               type="text"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              placeholder="Add a task… (Enter)"
+              placeholder="Add a task, like “call mom at 6pm”"
               maxLength={120}
               data-no-drag="true"
               spellCheck={false}
             />
+            {draftDue && (
+              <span className="task-due">
+                <BellRing size={11} strokeWidth={2.4} />
+                {whenText(draftDue, new Date())}
+              </span>
+            )}
           </form>
 
           {tasks.length === 0 ? (
@@ -208,6 +217,21 @@ export const TasksView: React.FC<{ mode?: TasksMode; noteId?: string | null }> =
                         >
                           {t.title}
                         </span>
+                      )}
+                      {t.due && !isEditing && (
+                        <button
+                          type="button"
+                          className={`task-due ${t.due <= Date.now() ? "over" : ""}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            taskList.updateTask(t.id, { due: undefined, reminded: undefined });
+                          }}
+                          title="Click to remove the reminder"
+                          data-no-drag="true"
+                        >
+                          <BellRing size={11} strokeWidth={2.4} />
+                          {whenText(t.due, new Date())}
+                        </button>
                       )}
                       <button
                         type="button"

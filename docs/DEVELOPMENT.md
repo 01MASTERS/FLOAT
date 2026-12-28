@@ -243,11 +243,18 @@ Controls resolve the target session by `SourceAppUserModelId` (win-gsmtc session
 - `wifi_networks(rescan: bool)`, `wifi_connect(ssid, password?)`: Nearby networks and joining one; rejects with `"password-required"` when a password is needed.
 - `bluetooth_devices()`: Paired devices with their connected state.
 - `get_system_stats()`: `{ cpu, memoryUsed, memoryTotal, down, up }` since the previous call.
-- `get_weather(city, fahrenheit)`, `get_calendar_events(url)`: Opt-in network widgets; call only when configured.
+- `get_weather(city, fahrenheit)`, `get_calendar_events(feeds, force)`: Opt-in network widgets; call only when configured.
 - `get_power_state()`: `{ percent, charging, low }`, or `null` without a battery.
 - `get_privacy_state()`: `{ microphone, camera }` app names currently using them.
 - `get_brightness()` / `set_brightness(level: u8)`: Built-in panel brightness (0-100), `null` if unsupported.
 - `get_connectivity()`, `set_radio(kind: "wifi" | "bluetooth", on: bool)`: Radio state and toggles.
+- `get_quick()`, `set_quick(name, on)`, `copy_hotspot_password()` (`quick.rs`, `nightlight.rs`): Hotspot, airplane mode, dark mode, Night light and stay awake.
+- `get_recording()`, `start_recording()`, `stop_recording()` (`recording.rs`): Recordings of Snipping Tool (read from the buttons of its bar) and OBS (read from its log). Start and Stop press the program's own. `recording-changed` brings the recording or `null`, `recording-finished` the video.
+- `open_drive(letter)`, `eject_drive(letter)` (`drives.rs`): USB drives, by a checked drive letter.
+- `clipboard_image_text(id)`, `clipboard_image_file(id)`: The text in a picture from the clipboard history, or the picture as a PNG in the app's `Screenshots` folder (the last 48 are kept).
+- `set_hide_from_capture(enabled)` (`backdrop.rs`): Leaves the island and its glass out of captures.
+- `get_score(sport, team)` (`scores.rs`): The team's match from ESPN's undocumented scoreboard, or `null`. Call only when the user picked a sport.
+- `get_claude_asks()`, `answer_claude_ask(id, allow | null)`, `get_claude_hook()`, `set_claude_hook(on)` (`asks.rs`): Claude Code's permission requests. They arrive as an HTTP hook on the bridge (`POST /api/claude/permission`, with the token) that waits up to 55 s; no answer means no opinion.
 - `open_settings_page(page)`: Opens an allowlisted `ms-settings:` page.
 - `get_shelf()`, `add_to_shelf(paths)`, `remove_from_shelf(path)`, `clear_shelf()`, `open_shelf_item(path, reveal)`, `get_shelf_thumbnail(path)`, `shelf_drag_icon(path)`: File shelf. Only paths already on the shelf can be opened or rendered; dragging out uses `tauri-plugin-drag`.
 - `get_clipboard_history()`, `copy_clipboard_entry(id)`, `remove_clipboard_entry(id)`, `clear_clipboard_history()`, `set_clipboard_history_enabled(enabled)`: Clipboard history.
@@ -259,6 +266,7 @@ Controls resolve the target session by `SourceAppUserModelId` (win-gsmtc session
 - `notification-presence`: Notification added / removed / seeded.
 - `island-hover`: `{ inside: bool }` when the cursor enters or leaves the hit regions.
 - `island-back`: Unix ms since when the user couldn't see the island, once they are back (`Presence` in `window.rs`). `FloatShell` answers with the Catch-up line (`services/catchUp.ts`).
+- `quick-changed`, `drive-changed`, `key-notice`, `screenshot-taken`, `claude-asks-changed`: Turned into popups by `useNews.ts`. A popup with buttons is a `card` activity (`activities/types.ts`); cards with different ids take turns.
 - `island-command`: `"open"` or `"toggle"`, from the tray, hotkey or a second launch.
 - `autostart-changed`: Launch-at-startup state changed (e.g. from the tray).
 - `audio-levels`: `{ levels: [low, mid, high], silent }` at ~30 Hz while the visualizer is active.

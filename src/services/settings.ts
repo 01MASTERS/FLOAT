@@ -1,8 +1,10 @@
-import { setClipboardHistoryEnabled, setDownloadAlerts, setHideInFullscreen, setShortcut, ShortcutAction } from "../platform";
+import { setClipboardHistoryEnabled, setHideFromCapture, setDownloadAlerts, setHideInFullscreen, setShortcut, ShortcutAction } from "../platform";
 import { emit, listen } from "@tauri-apps/api/event";
 import { saveToDisk } from "./persist";
+import { feedOf } from "./calendarFeeds";
 import type { MessageFrequency } from "./hello";
 import type { MediaScope } from "./mediaKind";
+import type { Sport } from "./scores";
 
 export type AnimationIntensity = "subtle" | "balanced" | "expressive";
 export type IdleBehavior = "alwaysOrb" | "remember" | "alwaysPill";
@@ -16,6 +18,9 @@ export type HoverDelay = "short" | "normal" | "long";
 // What the idle island shows on its left: nothing, the time, or the time
 // and the date taking turns.
 export type IdleClock = "off" | "time" | "timeDate";
+
+// Who lives on the resting island.
+export type IslandPet = "off" | "claude" | "antigravity";
 
 export interface CalendarFeedConfig {
   id: string;
@@ -65,6 +70,16 @@ export interface FloatSettings {
   newYearTheme: boolean;         // rockets and fairy lights from Dec 31 to Jan 3, default true
   messageFrequency: MessageFrequency; // "off" | "hello" | "few" | "hourly": how often FLOAT says something, default "few"
   meetingAlerts: boolean;        // show the next meeting in the island 10 min before, default true
+  connectionAlerts: boolean;     // say when Wi-Fi, the hotspot or airplane mode changes, default true
+  driveAlerts: boolean;          // a card with Open and Eject for a USB drive, default true
+  keyAlerts: boolean;            // say when Caps Lock or the typing language changes, default true
+  screenshotAlerts: boolean;     // a screenshot lands on the island with its actions, default true
+  hideFromCapture: boolean;      // keep the island out of shared screens and screenshots, default false
+  travelAlerts: boolean;         // trains and flights from the calendar count down on the day, default true
+  scoreSport: Sport;             // live scores (network, opt-in), default "off"
+  scoreTeam: string;             // whose; never leaves the PC
+  dayRecap: boolean;             // the day in one line in the evening, default true
+  islandPet: IslandPet;          // default "claude"
   autoUpdateCheck: boolean;      // ask GitHub once a day for a newer version and offer it in the island, default true
   // Keyboard shortcuts the user changed: an accelerator, or null for off.
   // Missing means FLOAT's default.
@@ -116,6 +131,16 @@ export const DEFAULT_FLOAT_SETTINGS: FloatSettings = {
   newYearTheme: true,
   messageFrequency: "few",
   meetingAlerts: true,
+  connectionAlerts: true,
+  driveAlerts: true,
+  keyAlerts: true,
+  screenshotAlerts: true,
+  hideFromCapture: false,
+  travelAlerts: true,
+  scoreSport: "off",
+  scoreTeam: "",
+  dayRecap: true,
+  islandPet: "claude",
   autoUpdateCheck: true,
   shortcuts: {},
   calendarFeeds: [],
@@ -290,6 +315,16 @@ export function loadSettings(): FloatSettings {
       newYearTheme: bool(parsed.newYearTheme, DEFAULT_FLOAT_SETTINGS.newYearTheme),
       messageFrequency: pick(parsed.messageFrequency, ["off", "hello", "few", "hourly"] as const, DEFAULT_FLOAT_SETTINGS.messageFrequency),
       meetingAlerts: bool(parsed.meetingAlerts, DEFAULT_FLOAT_SETTINGS.meetingAlerts),
+      connectionAlerts: bool(parsed.connectionAlerts, DEFAULT_FLOAT_SETTINGS.connectionAlerts),
+      driveAlerts: bool(parsed.driveAlerts, DEFAULT_FLOAT_SETTINGS.driveAlerts),
+      keyAlerts: bool(parsed.keyAlerts, DEFAULT_FLOAT_SETTINGS.keyAlerts),
+      screenshotAlerts: bool(parsed.screenshotAlerts, DEFAULT_FLOAT_SETTINGS.screenshotAlerts),
+      hideFromCapture: bool(parsed.hideFromCapture, DEFAULT_FLOAT_SETTINGS.hideFromCapture),
+      travelAlerts: bool(parsed.travelAlerts, DEFAULT_FLOAT_SETTINGS.travelAlerts),
+      scoreSport: pick(parsed.scoreSport, ["off", "cricket", "soccer"] as const, DEFAULT_FLOAT_SETTINGS.scoreSport),
+      scoreTeam: text(parsed.scoreTeam, 60).trim(),
+      dayRecap: bool(parsed.dayRecap, DEFAULT_FLOAT_SETTINGS.dayRecap),
+      islandPet: pick(parsed.islandPet, ["off", "claude", "antigravity"] as const, DEFAULT_FLOAT_SETTINGS.islandPet),
       autoUpdateCheck: bool(parsed.autoUpdateCheck, DEFAULT_FLOAT_SETTINGS.autoUpdateCheck),
       shortcuts: parsed.shortcuts && typeof parsed.shortcuts === "object" ? parsed.shortcuts : {},
       weatherEnabled: bool(parsed.weatherEnabled, DEFAULT_FLOAT_SETTINGS.weatherEnabled),
@@ -324,10 +359,9 @@ export function loadSettings(): FloatSettings {
 
 export function saveSettings(settings: FloatSettings): void {
   try {
-    const primaryFeedUrl = settings.calendarFeeds?.find((f) => f.enabled)?.url || settings.calendarFeeds?.[0]?.url || "";
     const settingsToSave = {
       ...settings,
-      calendarUrl: primaryFeedUrl || settings.calendarUrl || "",
+      calendarUrl: feedOf(settings.calendarFeeds, "main")?.url || settings.calendarUrl,
       settingsVersion: SETTINGS_VERSION,
     };
     const json = JSON.stringify(settingsToSave);
@@ -348,6 +382,7 @@ export function applySettingsToNative(settings: FloatSettings): void {
   setHideInFullscreen(settings.hideInFullscreen);
   setClipboardHistoryEnabled(settings.clipboardHistory);
   setDownloadAlerts(settings.downloadAlerts);
+  setHideFromCapture(settings.hideFromCapture);
 }
 
 export function applySettingsToDOM(settings: FloatSettings): void {

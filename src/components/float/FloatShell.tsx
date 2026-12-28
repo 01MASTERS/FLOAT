@@ -67,6 +67,9 @@ import {
   mediaPlayPause,
   mediaNext,
   mediaPrev,
+  Recording,
+  startRecording,
+  stopRecording,
 } from "../../platform";
 import { MediaSession, MultiSessionState, SessionPositionPayload } from "../../platform/media";
 import { mediaTimeline } from "./mediaTimeline";
@@ -82,8 +85,12 @@ import { shelf } from "./Shelf";
 import { islandPath } from "../../island/shape";
 import { seasonOn } from "../../services/messages";
 import { showsMedia } from "../../services/mediaKind";
+import type { Match } from "../../services/scores";
 import { catchUp, CatchUpItem } from "../../services/catchUp";
 import { useHello } from "./useHello";
+import { nextTrip, useNews } from "./useNews";
+import { snooze } from "../../services/snoozed";
+import { countToday } from "../../services/day";
 import { addDownloadToHistory, addToFileHistory, clearFileHistory, isDone, loadFileHistory, PastDownload, removeFromFileHistory } from "../../services/fileHistory";
 import { DRESS_UP, playDemosOnRequest } from "../../services/demo";
 import { SnowCap, Snowfall } from "./Winter";
@@ -107,6 +114,8 @@ const PREVIEW_EXTRA_WIDTH = 30;
 // Whatever pops up, whichever app it is from, is the same capsule.
 const POPUP_WIDTH = 360;
 const POPUP_HEIGHT = 48;
+// A command to say yes or no to needs reading.
+const CARD_WIDE = 460;
 const DROP_WIDTH = 360;
 const DROP_HEIGHT = 86;
 const BUBBLE_SIZE = 38;
@@ -135,7 +144,7 @@ const noticeOf = ({ id, appId, appName, iconUrl, title, body, launchArgs, canRep
 });
 /** What goes on for a while has the pill to itself, and what answers your own
  *  keys is a small gauge. Everything else pops up. */
-const NOT_POPUPS: ReadonlySet<ActivityKind> = new Set(["media", "timer", "meeting", "volume", "brightness", "mic"]);
+const NOT_POPUPS: ReadonlySet<ActivityKind> = new Set(["media", "timer", "meeting", "volume", "brightness", "mic", "key", "score", "recording"]);
 const isPopup = (a: Activity) => !NOT_POPUPS.has(a.kind);
 
 /** The one width, unless a sentence of FLOAT's own needs more: an icon and some room, then its words. */
@@ -144,6 +153,8 @@ const popupWidth = (a: Activity): number =>
     ? Math.min(480, Math.max(POPUP_WIDTH, a.text.length * 7.4 + 76))
     : a.kind === "catchUp"
     ? Math.min(640, Math.max(POPUP_WIDTH, a.items.reduce((sum, item) => sum + item.text.length * 7.1 + 42, a.more ? 68 : 44)))
+    : a.kind === "card" && a.wide
+    ? CARD_WIDE
     : POPUP_WIDTH;
 
 const MAIL_CLEARED_KEY = "float_mail_cleared_at_v1";
@@ -173,6 +184,10 @@ function hideClearedMail(mail: MailStatus | null, clearedAt: number, hidden: str
 const SURFACE_HEIGHT = 244;
 // Agents: room for a whole checklist at a glance.
 const SURFACE_TALL_HEIGHT = 336;
+// The Control Center: connections and sliders, or with its last row.
+const CONTROLS_HEIGHT = 208;
+const CONTROLS_OPEN_HEIGHT = 270;
+const PANEL_GONE_MS = 380;
 const QUICK_ACTIONS_WIDTH = 176;
 const QUICK_ACTIONS_HEIGHT = 48;
 
@@ -384,6 +399,14 @@ const FloatShell: React.FC = () => {
     return () => clearTimeout(id);
   }, [isExpanded]);
 
+  const calendar = useCalendarStore();
+  const [match, setMatch] = useState<Match | null>(null);
+  const [recording, setRecording] = useState<Recording | null>(null);
+  // The Control Center shows its last row, or one of its lists.
+  const [controlsOpen, setControlsOpen] = useState(false);
+  // A departure counts down for its last hour, so it isn't also a meeting.
+  const trip = useMemo(() => (settings.travelAlerts ? nextTrip(calendar.events, clock) : null), [calendar.events, settings.travelAlerts, clock]);
+
   // --- Next meeting: in the island from 10 min before until 5 min after it starts.
   const nextEvent = useNextEvent();
   useEffect(() => {
@@ -397,13 +420,21 @@ const FloatShell: React.FC = () => {
     !nextEvent.allDay &&
     loadSettings().meetingAlerts &&
     meetingKey !== dismissedMeeting &&
+    trip?.event !== nextEvent &&
     nextEvent.start - clock <= 10 * 60_000 &&
     clock < nextEvent.start + 5 * 60_000;
   const meetingSoon = meetingLive && nextEvent!.start - clock <= 2 * 60_000;
 
+  const tripKey = trip && `${trip.event.title}@${trip.event.start}`;
+  const tripLive = !!trip?.live && tripKey !== dismissedMeeting;
+
   const ongoing = useMemo<Activity[]>(() => {
     const list: Activity[] = [];
-    if (meetingLive && nextEvent) {
+    if (recording) list.push({ kind: "recording", id: "recording", priority: ActivityPriority.recording, recording });
+    if (match) list.push({ kind: "score", id: "score", priority: ActivityPriority.score, match });
+    if (trip && tripLive) {
+      list.push({ kind: "meeting", id: "trip", priority: ActivityPriority.meeting, title: trip.event.title, start: trip.event.start, joinUrl: null, by: trip.by });
+    } else if (meetingLive && nextEvent) {
       list.push({
         kind: "meeting",
         id: "meeting",
@@ -447,11 +478,11 @@ const FloatShell: React.FC = () => {
       });
     }
     return list;
-  }, [timerState, meetingLive, meetingSoon, nextEvent, antigravityTasks, chromeDownloads, fileOps, clock]);
+  }, [recording, match, trip, tripLive, timerState, meetingLive, meetingSoon, nextEvent, antigravityTasks, chromeDownloads, fileOps, clock]);
   // The panel holds on to what you paused; the island only shows what is
   // playing or was a moment ago.
   const islandMedia = activeMedia && clock - (playedAtRef.current.get(activeMedia.id) ?? 0) < PAUSED_MS ? activeMedia : null;
-  const { primary, secondary, show, dismissKind } = useActivities(islandMedia, ongoing);
+  const { primary, secondary, show, dismissKind } = useActivities(islandMedia, ongoing, isExpanded);
 
   // --- Update available ---------------------------------------------------
   // Once a day (and shortly after launch) ask GitHub for the latest version.
@@ -522,7 +553,6 @@ const FloatShell: React.FC = () => {
   const accent = isBirthdayAlert ? "#ff9f0a" : artAccent;
   const accentGlow = isBirthdayAlert ? true : (!!accent && !!activeMedia?.isPlaying);
 
-  const calendar = useCalendarStore();
   const notifiedAlertIdsRef = useRef<Set<string>>(new Set());
   const [surfaceInitialTab, setSurfaceInitialTab] = useState<SurfaceTab>("home");
 
@@ -619,6 +649,7 @@ const FloatShell: React.FC = () => {
   const hasTransient =
     primary !== null &&
     primary.kind !== "media" &&
+    primary.kind !== "score" &&
     primary.priority !== ActivityPriority.antigravityTask &&
     primary.priority !== ActivityPriority.fileOp &&
     primary.priority !== ActivityPriority.chromeDownload;
@@ -727,6 +758,13 @@ const FloatShell: React.FC = () => {
     }
   }, [dismissKind]);
 
+  /** Out of sight for an hour, and then it comes back. */
+  const handleSnoozeNotification = useCallback((item: NotificationItem) => {
+    snooze(item);
+    dismissKind("notification");
+    handleDismissNotificationItem(item.id);
+  }, [dismissKind, handleDismissNotificationItem]);
+
   const handleClearAllNotifications = useCallback(() => {
     clearAllNotifications();
     notificationsRef.current = [];
@@ -825,6 +863,14 @@ const FloatShell: React.FC = () => {
         setNotifications(remaining);
       }
       dismissKind("notification");
+      return;
+    }
+
+    if (primaryRef.current?.kind === "card" && primaryRef.current.onOpen) {
+      clearClickTimer();
+      const { id, onOpen } = primaryRef.current;
+      dismissKind(id);
+      onOpen();
       return;
     }
 
@@ -1069,7 +1115,7 @@ const FloatShell: React.FC = () => {
   // for the start of a download or task); the idle timer turns it back.
   const orbWaker =
     primary &&
-    (primary.priority >= ActivityPriority.calendarAlert || primary.kind === "chromeDownload" || primary.kind === "antigravityTask" || primary.kind === "fileOp")
+    (primary.priority >= ActivityPriority.calendarAlert || primary.kind === "recording" || primary.kind === "chromeDownload" || primary.kind === "antigravityTask" || primary.kind === "fileOp")
       ? primary.id
       : null;
   useEffect(() => {
@@ -1438,7 +1484,9 @@ const FloatShell: React.FC = () => {
         // cursor, a drag, or a live banner/HUD never triggers it.
         const delay = HOVER_OPEN_MS[settingsRef.current.hoverDelay];
         const tryOpen = () => {
-          if (!hoveringRef.current || isDraggingRef.current || hasTransientRef.current || fileDragRef.current) return;
+          // A recording keeps the pill out, but the panel may open over it.
+          const busy = hasTransientRef.current && primaryRef.current?.kind !== "recording";
+          if (!hoveringRef.current || isDraggingRef.current || busy || fileDragRef.current) return;
           // Resting on a control (play/pause, dismiss) means "use it", not
           // "open": wait until the pointer is back on the island itself.
           if (shellRef.current?.querySelector("button:hover, [data-no-drag]:hover")) {
@@ -1570,16 +1618,45 @@ const FloatShell: React.FC = () => {
   }, []);
   const season = dressedUp ? "newYear" : seasonOn(new Date(clock), settings);
 
+  const asks = useNews(show, dismissKind, {
+    settings,
+    clock,
+    events: calendar.events,
+    playing: !!activeMedia?.isPlaying,
+    trip,
+    onMatch: setMatch,
+    onRecording: setRecording,
+    openTab: (tab) => {
+      requestTab(tab);
+      transitionTo("expanded", `news-${tab}`);
+    },
+  });
+
+  const recordingFailed = useCallback(
+    (title: string) => (e: unknown) => show({ kind: "card", id: "video", priority: ActivityPriority.card, icon: "video", title, sub: String(e) }, DOWNLOAD_MS),
+    [show]
+  );
+  const handleStopRecording = useCallback(() => stopRecording().catch(recordingFailed("Couldn't press Stop")), [recordingFailed]);
+  const handleRecord = useCallback(() => {
+    if (recording) {
+      handleStopRecording();
+      return;
+    }
+    collapse();
+    // The panel has to be gone before the area is picked.
+    setTimeout(() => startRecording().catch(recordingFailed("The recording didn't start")), PANEL_GONE_MS);
+  }, [recording, collapse, handleStopRecording, recordingFailed]);
+
   // --- Geometry & hit regions -------------------------------------------
   const isOrb = visualMode === "orb" && !showDrop;
   const isPreview = visualMode === "compactPreview";
 
-  const tallSurface = surfaceTab === "agents" && antigravityTasks.some((t) => t.steps.length > 3 || (t.log?.length ?? 0) > 3);
+  const tallSurface = surfaceTab === "agents" && (asks.length > 0 || antigravityTasks.some((t) => t.steps.length > 3 || (t.log?.length ?? 0) > 3));
   let islandWidth: number;
   let islandHeight: number;
   let bottomRadius: number;
   if (isExpanded) {
-    [islandWidth, islandHeight, bottomRadius] = [SURFACE_WIDTH, tallSurface ? SURFACE_TALL_HEIGHT : SURFACE_HEIGHT, 30];
+    [islandWidth, islandHeight, bottomRadius] = [SURFACE_WIDTH, tallSurface ? SURFACE_TALL_HEIGHT : surfaceTab === "controls" ? (controlsOpen ? CONTROLS_OPEN_HEIGHT : CONTROLS_HEIGHT) : SURFACE_HEIGHT, 30];
   } else if (showDrop) {
     [islandWidth, islandHeight, bottomRadius] = [DROP_WIDTH, DROP_HEIGHT, 26];
   } else if (isOrb) {
@@ -1627,8 +1704,10 @@ const FloatShell: React.FC = () => {
   isAutoHiddenRef.current = isAutoHidden;
   const visualY = isAutoHidden ? -(islandHeight + 24) : islandTop;
 
-  // The popup that says a run began doesn't need the same run beside it.
-  const saidTwice = primary?.kind === "antigravityTask" && primary.starting && secondary?.kind === "antigravityTask";
+  // The popup that says a run began, or a wicket fell, doesn't need the same thing beside it.
+  const saidTwice =
+    (primary?.kind === "antigravityTask" && primary.starting && secondary?.kind === "antigravityTask") ||
+    (primary?.kind === "card" && primary.icon === "score" && secondary?.kind === "score");
   const bubbleActivity =
     !isAutoHidden && secondary && !saidTwice && (visualMode === "compact" || visualMode === "compactPreview") ? secondary : null;
   const hasBubble = bubbleActivity !== null;
@@ -2100,6 +2179,7 @@ const FloatShell: React.FC = () => {
           );
         }
         if (prev === "running" && (t.status === "done" || t.status === "failed")) {
+          if (t.status === "done" && !t.question) countToday({ runs: 1 });
           show(
             {
               kind: "antigravityTask",
@@ -2332,6 +2412,11 @@ const FloatShell: React.FC = () => {
             onDismissFileOp={(id) => setFileHistory(removeFromFileHistory(id))}
             onClearFileHistory={() => setFileHistory(clearFileHistory())}
             antigravityTasks={antigravityTasks}
+            asks={asks}
+            recording={recording}
+            onRecord={handleRecord}
+            onControlsOpen={setControlsOpen}
+            onSnoozeNotification={handleSnoozeNotification}
             mail={shownMail}
             onClearMail={handleClearMail}
             onDismissMail={handleDismissMail}
@@ -2385,9 +2470,16 @@ const FloatShell: React.FC = () => {
             volume={primary?.kind === "volume" ? primary : null}
             status={isStatusActivity(primary) ? primary : null}
             onOpenNews={handleOpenNews}
+            onCardDone={dismissKind}
+            onStopRecording={handleStopRecording}
+            onSnoozeNotification={() => {
+              const item = notifications.find((n) => n.id === pillNotification?.notificationId);
+              if (item) handleSnoozeNotification(item);
+            }}
+            pet={settings.islandPet}
             timer={primary?.kind === "timer" ? primary : null}
             meeting={primary?.kind === "meeting" ? primary : null}
-            onDismissMeeting={() => setDismissedMeeting(meetingKey)}
+            onDismissMeeting={() => setDismissedMeeting(tripLive ? tripKey : meetingKey)}
             update={primary?.kind === "update" ? primary : null}
             onUpdateLater={handleUpdateLater}
             onUpdateBusy={handleUpdateBusy}
@@ -2408,6 +2500,7 @@ const FloatShell: React.FC = () => {
             gap={BUBBLE_GAP}
             onClick={() => {
               if (bubbleActivity.kind === "antigravityTask") requestTab("agents");
+              else if (bubbleActivity.kind === "recording") requestTab("controls");
               else if (bubbleActivity.kind === "chromeDownload" || bubbleActivity.kind === "fileOp") requestTab("notifications");
               transitionTo("expanded", "bubble-click");
             }}

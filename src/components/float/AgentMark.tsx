@@ -51,7 +51,7 @@ const AgyHue: React.FC = () => (
   </defs>
 );
 
-export type PetMood = "working" | "done" | "failed";
+export type PetMood = "working" | "done" | "failed" | "idle" | "sleep" | "dance" | "party";
 
 /**
  * The agent's pixel pet. It scuttles (Claude's) or hovers (Antigravity's)
@@ -68,7 +68,7 @@ export const AgentPet: React.FC<{ agent: AgentId; mood?: PetMood; height?: numbe
   if (agent === "build") return <AgentIcon agent="build" size={height * 0.8} />;
   const eyes = (xs: [number, number], y: number) => (
     <g className="pet-eyes" fill="#17120f">
-      {xs.map((x) => (mood === "failed" ? <rect key={x} x={x - 0.5} y={y + 1} width="2" height="0.7" /> : <rect key={x} x={x} y={y} width="1" height="2" />))}
+      {xs.map((x) => (mood === "failed" || mood === "sleep" ? <rect key={x} x={x - 0.5} y={y + 1} width="2" height="0.7" /> : <rect key={x} x={x} y={y} width="1" height="2" />))}
     </g>
   );
   return (

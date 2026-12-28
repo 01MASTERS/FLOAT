@@ -1,0 +1,60 @@
+.island-pet {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.island-pet-z {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--float-text-secondary);
+  animation: pet-z 3s ease-in-out 3;
+}
+
+@keyframes pet-z {
+  50% {
+    opacity: 0.2;
+    transform: translate(2px, -3px);
+  }
+}
+
+/* Beside the unread dot, the clock or the tree, whichever there are. */
+.idle-clock + .island-pet {
+  margin-left: auto;
+}
+
+.island-pet.party i {
+  position: absolute;
+  top: 45%;
+  left: 45%;
+  width: 3px;
+  height: 5px;
+  border-radius: 1px;
+  opacity: 0;
+  animation: pet-confetti 1.2s cubic-bezier(0.1, 0.7, 0.4, 1) 3;
+}
+
+@keyframes pet-confetti {
+  0% {
+    opacity: 1;
+    transform: rotate(var(--turn)) translateY(-4px);
+  }
+  65% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(var(--turn)) translateY(-19px) rotate(160deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .island-pet-z,
+  .island-pet.party i {
+    animation: none;
+  }
+}

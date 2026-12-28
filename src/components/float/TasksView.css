@@ -246,3 +246,41 @@
   max-width: 240px;
   line-height: 1.4;
 }
+
+/* When it reminds you. */
+.task-due {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border: none;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tint) 18%, transparent);
+  color: #6db5ff;
+  font: inherit;
+  font-size: var(--t-caption);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+button.task-due {
+  cursor: pointer;
+}
+
+.task-due.over {
+  background: rgba(255, 159, 10, 0.18);
+  color: #ffb340;
+}
+
+.task-add {
+  position: relative;
+}
+
+.task-add .task-due {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+  pointer-events: none;
+}

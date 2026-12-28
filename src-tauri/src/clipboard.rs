@@ -149,8 +149,16 @@ fn read_clipboard() -> Option<Content> {
     None
 }
 
-/// Decode a 24/32-bit CF_DIB into a downscaled RGBA thumbnail PNG.
-fn dib_thumbnail(dib: &[u8]) -> Option<(String, u32, u32)> {
+struct Pixels {
+    rgba: Vec<u8>,
+    width: u32,
+    height: u32,
+    /// Before it was scaled down.
+    full: (u32, u32),
+}
+
+/// Decode a 24/32-bit CF_DIB to RGBA, its longer side at most `max`.
+fn decode_dib(dib: &[u8], max: u32) -> Option<Pixels> {
     let u32_at = |o: usize| dib.get(o..o + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
     let header_size = u32_at(0)? as usize;
     let width = u32_at(4)? as i32;
@@ -172,7 +180,7 @@ fn dib_thumbnail(dib: &[u8]) -> Option<(String, u32, u32)> {
     let bottom_up = height > 0;
     let has_alpha = bit_count == 32 && (0..h as usize).any(|y| pixels[y * stride..][..w as usize * 4].chunks(4).any(|p| p[3] != 0));
 
-    let scale = (THUMB_MAX as f32 / w.max(h) as f32).min(1.0);
+    let scale = (max as f32 / w.max(h) as f32).min(1.0);
     let (tw, th) = (((w as f32 * scale) as u32).max(1), ((h as f32 * scale) as u32).max(1));
     let mut rgba = Vec::with_capacity((tw * th * 4) as usize);
     for ty in 0..th {
@@ -184,12 +192,22 @@ fn dib_thumbnail(dib: &[u8]) -> Option<(String, u32, u32)> {
             rgba.extend_from_slice(&[p[2], p[1], p[0], if has_alpha { p[3] } else { 255 }]);
         }
     }
+    Some(Pixels { rgba, width: tw, height: th, full: (w, h) })
+}
+
+fn encode_png(pixels: &Pixels) -> Option<Vec<u8>> {
     let mut png = Vec::new();
-    let mut encoder = png::Encoder::new(&mut png, tw, th);
+    let mut encoder = png::Encoder::new(&mut png, pixels.width, pixels.height);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
-    encoder.write_header().ok()?.write_image_data(&rgba).ok()?;
-    Some((STANDARD.encode(png), w, h))
+    encoder.write_header().ok()?.write_image_data(&pixels.rgba).ok()?;
+    Some(png)
+}
+
+/// A small PNG (base64) of it, and its full size.
+fn dib_thumbnail(dib: &[u8]) -> Option<(String, u32, u32)> {
+    let pixels = decode_dib(dib, THUMB_MAX)?;
+    Some((STANDARD.encode(encode_png(&pixels)?), pixels.full.0, pixels.full.1))
 }
 
 fn info(entry: &Entry) -> EntryInfo {
@@ -227,7 +245,19 @@ fn snapshot(state: &ClipboardState) -> Vec<EntryInfo> {
     state.entries.lock().unwrap().iter().map(info).collect()
 }
 
-fn record(app: &AppHandle, content: Content) {
+/// Whether the clipboard was filled by a screenshot tool, rather than by copying a picture.
+fn from_screenshot_tool() -> bool {
+    use windows::Win32::System::DataExchange::GetClipboardOwner;
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    const TOOLS: [&str; 6] = ["snippingtool", "screenclippinghost", "screensketch", "sharex", "greenshot", "lightshot"];
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(GetClipboardOwner(), Some(&mut pid)) };
+    let exe = crate::media::process_path(pid).unwrap_or_default().to_lowercase();
+    let name = exe.rsplit('\\').next().unwrap_or_default().trim_end_matches(".exe").to_string();
+    TOOLS.contains(&name.as_str())
+}
+
+fn record(app: &AppHandle, content: Content, screenshot: bool) {
     let state = app.state::<ClipboardState>();
     let hash = match &content {
         Content::Text(t) => hash_of(t),
@@ -240,8 +270,10 @@ fn record(app: &AppHandle, content: Content) {
         },
         Content::Text(_) => None,
     };
-    {
+    let taken = {
         let mut entries = state.entries.lock().unwrap();
+        // Snipping Tool puts the same picture there twice.
+        let again = entries.first().is_some_and(|e| e.hash == hash);
         // Re-copying something already in history just moves it to the top.
         let existing = entries.iter().position(|e| e.hash == hash);
         let id = match existing {
@@ -254,6 +286,10 @@ fn record(app: &AppHandle, content: Content) {
         };
         entries.insert(0, Entry { id, hash, at: now_ms(), content, thumb });
         entries.truncate(MAX_ENTRIES);
+        (screenshot && !again).then(|| info(&entries[0]))
+    };
+    if let Some(taken) = taken {
+        let _ = app.emit("screenshot-taken", taken);
     }
     let _ = app.emit("clipboard-changed", snapshot(&state));
 }
@@ -271,7 +307,8 @@ fn run(app: AppHandle) {
             continue;
         }
         if let Some(content) = read_clipboard() {
-            record(&app, content);
+            let screenshot = matches!(content, Content::Image(_)) && from_screenshot_tool();
+            record(&app, content, screenshot);
         }
     }
 }
@@ -348,6 +385,61 @@ pub fn copy_entry(state: &ClipboardState, id: u64) -> Result<(), String> {
     write_clipboard(&content, false)
 }
 
+/// Longest side of a picture whose text is read.
+const OCR_MAX: u32 = 4000;
+/// Pictures kept on disk for the Tray; older ones make room.
+const KEPT_PICTURES: usize = 48;
+
+fn picture(state: &ClipboardState, id: u64, max: u32) -> Result<Pixels, String> {
+    let entries = state.entries.lock().unwrap();
+    match entries.iter().find(|e| e.id == id).map(|e| &e.content) {
+        Some(Content::Image(dib)) => decode_dib(dib, max).ok_or_else(|| "unreadable picture".into()),
+        _ => Err("That picture is no longer in the clipboard history".into()),
+    }
+}
+
+/// Copy the text in a picture (Windows' own recognition, on this PC); says how many lines.
+#[tauri::command]
+pub async fn clipboard_image_text(app: AppHandle, id: u64) -> Result<usize, String> {
+    let lines = tauri::async_runtime::spawn_blocking(move || {
+        let mut pixels = picture(&app.state::<ClipboardState>(), id, OCR_MAX)?;
+        pixels.rgba.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+        crate::textgrab::recognize(&pixels.rgba, pixels.width as i32, pixels.height as i32).map_err(|e| e.message().to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    if !lines.is_empty() {
+        copy_text(&lines.join("\n"))?;
+    }
+    Ok(lines.len())
+}
+
+/// The picture as a PNG file, to drag out or keep in the Tray.
+#[tauri::command]
+pub async fn clipboard_image_file(app: AppHandle, id: u64) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<ClipboardState>();
+        let taken = state.entries.lock().unwrap().iter().find(|e| e.id == id).map(|e| e.at).ok_or("no such picture")?;
+        let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("Screenshots");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let when = chrono::DateTime::from_timestamp_millis(taken as i64).unwrap_or_default().with_timezone(&chrono::Local);
+        let file = dir.join(format!("Screenshot {}.png", when.format("%Y-%m-%d %H.%M.%S")));
+        if !file.exists() {
+            let png = encode_png(&picture(&state, id, u32::MAX)?).ok_or("couldn't save the picture")?;
+            std::fs::write(&file, png).map_err(|e| e.to_string())?;
+            // Named by date, so the first ones are the oldest.
+            let mut kept: Vec<_> = std::fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten().map(|f| f.path()).collect();
+            kept.sort();
+            for old in kept.iter().take(kept.len().saturating_sub(KEPT_PICTURES)) {
+                let _ = std::fs::remove_file(old);
+            }
+        }
+        Ok(file.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub fn remove_clipboard_entry(app: AppHandle, id: u64) -> Vec<EntryInfo> {
     let state = app.state::<ClipboardState>();
@@ -387,5 +479,8 @@ mod tests {
         let (png, w, h) = dib_thumbnail(&dib).expect("thumbnail");
         assert_eq!((w, h), (2, 2));
         assert!(!png.is_empty());
+        let full = decode_dib(&dib, u32::MAX).expect("pixels");
+        assert_eq!((full.width, full.height, &full.rgba[..8]), (2, 2, &[255, 0, 0, 255, 0, 255, 0, 255][..]));
+        assert_eq!(decode_dib(&dib, 1).map(|p| (p.width, p.height, p.full)), Some((1, 1, (2, 2))));
     }
 }

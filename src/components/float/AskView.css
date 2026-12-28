@@ -1,0 +1,47 @@
+.ask-view .view-header {
+  gap: 8px;
+}
+
+.ask-folder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--t-footnote);
+  color: var(--text-3);
+}
+
+.ask-what {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: var(--r-tile);
+  background: var(--fill-1);
+  color: var(--text-1);
+  font: 500 12px/1.5 "Cascadia Mono", Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.ask-buttons {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+  padding-top: 10px;
+}
+
+.ask-buttons .status-hud-btn {
+  height: 28px;
+  padding: 0 14px;
+  border-radius: 14px;
+}
+
+.ask-note {
+  margin-right: auto;
+  font-size: var(--t-footnote);
+  color: var(--text-2);
+}

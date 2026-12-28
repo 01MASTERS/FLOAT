@@ -10,7 +10,10 @@ interface TransientTimer {
 
 /** Messages wait for their turn under a banner that outranks them. Everything
  *  else is only news for a moment, seen or not. */
-const WAITS_TO_BE_SEEN: ReadonlySet<ActivityKind> = new Set(["notification", "gmail", "catchUp"]);
+const WAITS_TO_BE_SEEN: ReadonlySet<ActivityKind> = new Set(["notification", "gmail", "catchUp", "card"]);
+
+/** One of a kind at a time, except cards, which are told apart by id. */
+const keyOf = (a: Activity): string => (a.kind === "card" ? a.id : a.kind);
 
 /**
  * Owns the island's activity stack.
@@ -19,37 +22,38 @@ const WAITS_TO_BE_SEEN: ReadonlySet<ActivityKind> = new Set(["notification", "gm
  * (notifications, and later HUDs) are pushed with a lifetime. A transient of
  * the same kind replaces the previous one and restarts its timer.
  */
-export function useActivities(media: MediaSession | null, ongoing: Activity[] = []) {
+export function useActivities(media: MediaSession | null, ongoing: Activity[] = [], panelOpen = false) {
   const [transients, setTransients] = useState<Activity[]>([]);
-  const timers = useRef(new Map<ActivityKind, TransientTimer>());
+  const timers = useRef(new Map<string, TransientTimer>());
 
-  const clearTimer = (kind: ActivityKind) => {
-    const entry = timers.current.get(kind);
+  const clearTimer = (key: string) => {
+    const entry = timers.current.get(key);
     if (entry) {
       clearTimeout(entry.timer);
-      timers.current.delete(kind);
+      timers.current.delete(key);
     }
     return entry;
   };
 
-  /** End a transient early. Runs its onExpire, as if it had timed out. */
-  const dismissKind = useCallback((kind: ActivityKind) => {
-    const entry = clearTimer(kind);
-    setTransients((prev) => prev.filter((a) => a.kind !== kind));
+  /** End a transient early, by its kind or a card by its id. Runs its onExpire, as if it had timed out. */
+  const dismissKind = useCallback((key: string) => {
+    const entry = clearTimer(key);
+    setTransients((prev) => prev.filter((a) => keyOf(a) !== key));
     entry?.onExpire?.();
   }, []);
 
   const show = useCallback(
     (activity: Activity, lifetimeMs: number, onExpire?: () => void) => {
-      clearTimer(activity.kind);
-      setTransients((prev) => [activity, ...prev.filter((a) => a.kind !== activity.kind)]);
+      const key = keyOf(activity);
+      clearTimer(key);
+      setTransients((prev) => [activity, ...prev.filter((a) => keyOf(a) !== key)]);
       const start = () =>
         setTimeout(() => {
-          timers.current.delete(activity.kind);
-          setTransients((prev) => prev.filter((a) => a.kind !== activity.kind));
+          timers.current.delete(key);
+          setTransients((prev) => prev.filter((a) => keyOf(a) !== key));
           onExpire?.();
         }, lifetimeMs);
-      timers.current.set(activity.kind, { timer: WAITS_TO_BE_SEEN.has(activity.kind) ? undefined : start(), start, onExpire });
+      timers.current.set(key, { timer: WAITS_TO_BE_SEEN.has(activity.kind) ? undefined : start(), start, onExpire });
     },
     []
   );
@@ -70,14 +74,15 @@ export function useActivities(media: MediaSession | null, ongoing: Activity[] = 
     return list.sort((a, b) => b.priority - a.priority);
   }, [transients, ongoing, media]);
 
-  // A message's time only runs while it is the one on show.
+  // A message's time only runs while it is the one on show. The open panel
+  // hides popups: a reminder, or Claude waiting for an answer, is held until it closes.
   const primary = activities[0] ?? null;
   useEffect(() => {
-    const entry = primary && WAITS_TO_BE_SEEN.has(primary.kind) ? timers.current.get(primary.kind) : undefined;
-    if (!entry) return;
+    const entry = primary && WAITS_TO_BE_SEEN.has(primary.kind) ? timers.current.get(keyOf(primary)) : undefined;
+    if (!entry || (panelOpen && primary?.kind === "card" && primary.priority >= ActivityPriority.reminder)) return;
     entry.timer = entry.start();
     return () => clearTimeout(entry.timer);
-  }, [primary]);
+  }, [primary, panelOpen]);
 
   return {
     activities,

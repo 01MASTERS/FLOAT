@@ -42,6 +42,8 @@ Rest the pointer on the island to open it, or press <kbd>Ctrl</kbd>+<kbd>Alt</kb
 
 Claude Code and Antigravity show up on their own, with nothing to set up: the checklist, what they're doing now with a log of every step, how long it has taken and the tokens used. Each has its own colours and a little pet that walks along as steps get done. Your own builds can report in with [one script](scripts/float-task.ps1).
 
+Turn it on in **Settings › Live Status**, and Claude's "may I run this?" comes to the island too, with **Allow** and **Deny**.
+
 ### Everything that needs a look, in one place
 
 <img src="assets/screenshots/panel-activity.png" width="720" alt="The Activity list: a zip being extracted, a download and a notification">
@@ -56,7 +58,7 @@ Reply to WhatsApp, and to any app whose Windows notification has a reply box, wi
 
 <img src="assets/screenshots/panel-controls.png" width="720" alt="Controls: Wi-Fi, Bluetooth, volume, brightness, CPU and RAM">
 
-Join Wi-Fi networks and connect Bluetooth devices in place. Drag the brightness slider and the panel steps aside, so you see the screen. Click CPU or RAM for Task Manager.
+Join Wi-Fi networks and connect Bluetooth devices in place, or switch on the hotspot, airplane mode, Night light or dark mode with one press. While Snipping Tool or OBS records your screen, the island shows the time and a Stop button. Drag the brightness slider and the panel steps aside, so you see the screen. Click CPU or RAM for Task Manager.
 
 <img src="assets/screenshots/panel-sound.png" width="720" alt="The sound panel: outputs, spatial sound and a volume slider for each app">
 
@@ -67,7 +69,7 @@ Choose where sound plays, turn on spatial sound and set the volume of each app.
 | | |
 |:---:|:---:|
 | <img src="assets/screenshots/search.png" alt="Search results for 'ch'"><br>**Search** apps, files, settings and quick sums | <img src="assets/screenshots/paste.png" alt="The paste picker with a pinned snippet and recent copies"><br>**Paste** anything you copied, or a pinned snippet |
-| <img src="assets/screenshots/panel-tasks.png" alt="A short to-do list"><br>**Tasks and notes** | <img src="assets/screenshots/panel-timer.png" alt="A 20 minute timer with presets"><br>**Timer and stopwatch** |
+| <img src="assets/screenshots/panel-tasks.png" alt="A short to-do list"><br>**Tasks and notes**, with reminders: "call mom at 6pm" | <img src="assets/screenshots/panel-timer.png" alt="A 20 minute timer with presets"><br>**Timer and stopwatch** |
 | <img src="assets/screenshots/panel-calendar.png" alt="Today's meetings, with a Join button"><br>**Calendar**, with Join for Meet, Zoom and Teams | <img src="assets/screenshots/panel-weather.png" alt="Weather for Lisbon with the hours and days ahead"><br>**Weather** |
 
 There's more: drop files on the island to park them in the **Tray**, copy text out of any image with **Copy Text**, and mute your microphone from anywhere.
@@ -115,7 +117,8 @@ FLOAT has no account, no analytics and no server. Your data stays on your PC, an
 | Update check | Asks GitHub for the latest version number, once a day | On |
 | Weather | Your city, to [open-meteo.com](https://open-meteo.com). Without a city, [ip-api.com](https://ip-api.com) or [freeipapi.com](https://freeipapi.com) finds it from your IP address | Off |
 | Synced lyrics | The song's title, artist, album and length, to [lrclib.net](https://lrclib.net) | Off |
-| Calendar | Downloads the calendar link you paste | Off |
+| Calendar | Downloads the calendar links you paste | Off |
+| Live scores | Asks ESPN for the matches of a sport, not for your team | Off |
 | Browser extension | Downloads the artwork of what's playing, from the site it's on | Off until you add it |
 
 Clipboard history lives in memory only and skips what password managers mark as private. Replies are sent by the app itself, not by FLOAT.

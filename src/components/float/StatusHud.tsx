@@ -3,7 +3,7 @@ import { AntigravityTaskActivity, BatteryActivity, CatchUpActivity, ChromeDownlo
 import { TimerIcon } from "./Timer";
 import { TrayIcon } from "./Shelf";
 import { formatTimer } from "../../activities/timerStore";
-import { AlertCircle, Archive, ArrowDownToLine, Bell, Bluetooth, Copy, FolderInput, FolderOpen, Headphones, Mic, MicOff, Pause, Phone, Play, ScanText, Share2, PackageOpen, Speaker, Sun, Trash2, Zap } from "lucide-react";
+import { AlertCircle, Archive, ArrowDownToLine, Bell, Bluetooth, CaseUpper, Copy, FolderInput, FolderOpen, Headphones, Languages, Mic, MicOff, Pause, Phone, Play, ScanText, Share2, PackageOpen, Speaker, Sun, Trash2, Zap } from "lucide-react";
 import { HolidayIcon } from "./HolidayIcon";
 import { Letters } from "./Letters";
 import { say } from "../../services/messages";
@@ -13,6 +13,11 @@ import { CopyCode } from "./CopyCode";
 import { AGENT_NAME, AgentIcon, agentOf, AgentPet } from "./AgentMark";
 import type { CatchUpItem } from "../../services/catchUp";
 import { Elapsed } from "./Elapsed";
+import { CardHud, CardIcon } from "./CardHud";
+import { IslandPet } from "./IslandPet";
+import { RecordingHud } from "./RecordingHud";
+import { loadSettings } from "../../services/settings";
+import { scoreLine } from "../../services/scores";
 import "./StatusHud.css";
 
 function formatRemainingTime(sec?: number): string | null {
@@ -40,8 +45,32 @@ function isHeadphoneDevice(name: string): boolean {
 }
 
 /** Brief system-status live activities: charging, low battery, camera/mic, audio/Bluetooth. */
-export const StatusHud: React.FC<{ activity: StatusActivity; onOpenNews: (where: CatchUpItem["where"]) => void }> = ({ activity, onOpenNews }) => {
+export const StatusHud: React.FC<{ activity: StatusActivity; onOpenNews: (where: CatchUpItem["where"]) => void; onDone: (key: string) => void; onStopRecording: () => Promise<void> }> = ({ activity, onOpenNews, onDone, onStopRecording }) => {
   switch (activity.kind) {
+    case "card":
+      return <CardHud card={activity} onDone={() => onDone(activity.id)} />;
+    case "key": {
+      const { notice } = activity;
+      const Icon = notice.kind === "caps" ? CaseUpper : Languages;
+      return (
+        <div className="status-hud">
+          <span className={`key-cap ${notice.kind === "caps" && notice.on ? "on" : ""}`}>
+            <Icon size={14} strokeWidth={2.4} />
+          </span>
+          <span className="status-hud-label">{notice.kind === "caps" ? `Caps Lock ${notice.on ? "on" : "off"}` : notice.name}</span>
+        </div>
+      );
+    }
+    case "recording":
+      return <RecordingHud recording={activity.recording} onStop={onStopRecording} />;
+    case "score":
+      return (
+        <div className="status-hud score-hud" title={`${activity.match.league} · ${activity.match.summary}`}>
+          <CardIcon icon="score" />
+          <span className="status-hud-label">{scoreLine(activity.match)}</span>
+          <span className="status-hud-sublabel">{activity.match.summary}</span>
+        </div>
+      );
     case "battery":
       return <BatteryHud activity={activity} />;
     case "privacy":
@@ -348,7 +377,7 @@ const AntigravityTaskHud: React.FC<{ activity: AntigravityTaskActivity }> = ({ a
   return (
     <div className={`status-hud live-progress-hud agent-${agent}`}>
       {/* Keyed by what it is doing, so each new action gets it moving again. */}
-      <AgentPet key={`${activity.status}:${activity.detail}:${count}`} agent={agent} mood={done ? "done" : failed ? "failed" : "working"} height={20} />
+      {done && agent === "build" && loadSettings().islandPet !== "off" ? <IslandPet pet={loadSettings().islandPet} mood="party" height={20} /> : <AgentPet key={`${activity.status}:${activity.detail}:${count}`} agent={agent} mood={done ? "done" : failed ? "failed" : "working"} height={20} />}
       <div className="status-hud-progress-col">
         <div className="status-hud-progress-top">
           <span className="status-hud-label status-hud-file" title={activity.title}>

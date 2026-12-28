@@ -1,9 +1,11 @@
-import { CalendarEvent, FileOp, TaskStep } from "../platform";
+import { CalendarEvent, FileOp, KeyNotice, Recording, TaskStep } from "../platform";
 import { MediaSession } from "../platform/media";
 import type { HolidayIconId } from "../services/holidays";
 import type { CatchUpItem } from "../services/catchUp";
 import { MeetingLinkMatch } from "../services/calendar";
 import { TimerState } from "./timerStore";
+import type { Match } from "../services/scores";
+import type { TravelBy } from "../services/travel";
 
 /**
  * Live activities are the things the island can show. At most two are
@@ -11,6 +13,8 @@ import { TimerState } from "./timerStore";
  * detaches into a split bubble beside it.
  */
 export const ActivityPriority = {
+  // Your team is playing: only when nothing else is going on.
+  score: 8,
   media: 10,
   // A running timer outranks music, which moves to the split bubble.
   timer: 30,
@@ -20,6 +24,8 @@ export const ActivityPriority = {
   chromeDownload: 33,
   antigravityTask: 34,
   fileOp: 35,
+  // You are waiting to press Stop: above all that merely goes on.
+  recording: 40,
   calendarAlert: 75,
   // The meeting is about to start (or just has).
   meetingNow: 117,
@@ -31,6 +37,8 @@ export const ActivityPriority = {
   greeting: 76,
   // What you missed, said once you are back.
   catchUp: 77,
+  // Connections, USB drives, screenshots, trips...
+  card: 109,
   shelf: 112,
   battery: 110,
   // A newer FLOAT is out.
@@ -39,12 +47,17 @@ export const ActivityPriority = {
   antigravityDone: 112,
   downloadStarted: 112,
   fileOpDone: 112,
+  // What you asked to be told at this time.
+  reminder: 114,
   timerDone: 115,
+  // Claude waits for a yes or no.
+  ask: 116,
   // A ringing phone beats everything but your own adjustments.
   call: 118,
   // User-initiated feedback wins over everything else.
   textCopied: 119,
   mic: 120,
+  key: 120,
   volume: 120,
   brightness: 120,
 } as const;
@@ -221,6 +234,8 @@ export interface MeetingActivity {
   /** Unix ms. */
   start: number;
   joinUrl: string | null;
+  /** A departure rather than a meeting. */
+  by?: TravelBy;
 }
 
 export interface MicActivity {
@@ -287,7 +302,56 @@ export interface CalendarAlertActivity {
   meetingLink: MeetingLinkMatch | null;
 }
 
+export type CardIconId =
+  | "wifi" | "offline" | "noInternet" | "hotspot" | "device" | "airplane" | "awake" | "usb" | "reminder" | TravelBy | "birthday" | "score" | "video" | "claude";
+
+/** A popup with something to press. Unlike the other kinds, cards with
+ *  different ids don't replace each other: they take turns. */
+export interface CardActivity {
+  kind: "card";
+  id: string;
+  priority: number;
+  title: string;
+  sub?: string;
+  /** One of these three leads the card. */
+  icon?: CardIconId;
+  app?: { appId?: string; appName: string; iconUrl?: string };
+  picture?: string;
+  /** The picture is dragged off the island. */
+  onDragOut?: () => void;
+  /** Pressing one ends the card. */
+  actions?: { label: string; primary?: boolean; run: () => void }[];
+  /** A click on the card itself. */
+  onOpen?: () => void;
+  wide?: boolean;
+}
+
+export interface KeyActivity {
+  kind: "key";
+  id: string;
+  priority: number;
+  notice: KeyNotice;
+}
+
+export interface RecordingActivity {
+  kind: "recording";
+  id: string;
+  priority: number;
+  recording: Recording;
+}
+
+export interface ScoreActivity {
+  kind: "score";
+  id: string;
+  priority: number;
+  match: Match;
+}
+
 export type Activity =
+  | RecordingActivity
+  | CardActivity
+  | KeyActivity
+  | ScoreActivity
   | MeetingActivity
   | TextCopiedActivity
   | GreetingActivity
@@ -315,6 +379,10 @@ export type Activity =
 
 /** Short system-status activities rendered by StatusHud. */
 export type StatusActivity =
+  | RecordingActivity
+  | CardActivity
+  | KeyActivity
+  | ScoreActivity
   | BatteryActivity
   | PrivacyActivity
   | TimerDoneActivity
@@ -334,6 +402,10 @@ export type StatusActivity =
   | BrightnessActivity;
 
 const STATUS_KINDS = new Set<string>([
+  "recording",
+  "card",
+  "key",
+  "score",
   "battery",
   "privacy",
   "timerDone",

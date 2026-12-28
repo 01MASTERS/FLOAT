@@ -3,7 +3,8 @@ import { taskList } from "../../activities/tasksStore";
 import { Activity, ActivityPriority } from "../../activities/types";
 import { CalendarEvent, getPowerState, getUserIdle } from "../../platform";
 import { getActiveFeeds, isToday } from "../../services/calendar";
-import { SAY_NOW } from "../../services/demo";
+import { RECAP_NOW, SAY_NOW } from "../../services/demo";
+import { loadDays, markRecapped, recap, recapDue } from "../../services/day";
 import { chooseHello, countLateNight, EVERY_MS, Situation } from "../../services/hello";
 import { holidayOn } from "../../services/holidays";
 import { friendly, holidayDue, markGreeted } from "../../services/messages";
@@ -14,6 +15,7 @@ import { isAppointment, skyFor } from "./Widgets";
 
 const START_MS = 1200;
 const SHOWN_MS = 4800;
+const RECAP_MS = 8000;
 /** Touched the PC this recently: someone is there to read it. */
 const PRESENT_MS = 60_000;
 /** Gone this long: worth a welcome back. */
@@ -109,7 +111,8 @@ export function useHello(show: (activity: Activity, lifetimeMs: number) => void,
   );
 
   const checkIn = useCallback(async () => {
-    if (!friendly() || shouldShowWelcome()) return;
+    const recapping = loadSettings().dayRecap && recapDue(new Date());
+    if (!(friendly() || recapping) || shouldShowWelcome()) return;
     const idle = await getUserIdle();
     if (idle === null || idle > PRESENT_MS) return;
     const now = new Date();
@@ -122,6 +125,15 @@ export function useHello(show: (activity: Activity, lifetimeMs: number) => void,
 
     const { panelOpen, onCall, caughtUpAt } = latest.current;
     if (panelOpen) return;
+    if (recapping && !onCall) {
+      markRecapped(now);
+      const text = recap(loadDays(), now);
+      if (text) {
+        show({ kind: "greeting", id: "greeting", priority: ActivityPriority.greeting, text, icon: null }, RECAP_MS);
+        return;
+      }
+    }
+    if (!friendly()) return;
     if (owed.current || holidayDue(now)) {
       const away = owed.current?.awayMs ?? null;
       owed.current = null;
@@ -131,7 +143,7 @@ export function useHello(show: (activity: Activity, lifetimeMs: number) => void,
     } else if (!onCall && now.getTime() - read<number>(KEYS.said, 0) >= EVERY_MS[loadSettings().messageFrequency]) {
       speak("during", null);
     }
-  }, [speak]);
+  }, [speak, show]);
 
   useEffect(() => {
     const id = setTimeout(checkIn, START_MS);
@@ -143,10 +155,15 @@ export function useHello(show: (activity: Activity, lifetimeMs: number) => void,
     if (clock !== startedAt.current) checkIn();
   }, [clock, checkIn]);
 
-  // "Show one" in Settings.
+  // "Show one" and "Show now" in Settings.
   useEffect(() => {
     const now = () => speak("during", null);
+    const day = () => show({ kind: "greeting", id: "greeting", priority: ActivityPriority.greeting, text: recap(loadDays(), new Date()) ?? "Nothing to count yet today", icon: null }, RECAP_MS);
     window.addEventListener(SAY_NOW, now);
-    return () => window.removeEventListener(SAY_NOW, now);
-  }, [speak]);
+    window.addEventListener(RECAP_NOW, day);
+    return () => {
+      window.removeEventListener(SAY_NOW, now);
+      window.removeEventListener(RECAP_NOW, day);
+    };
+  }, [speak, show]);
 }

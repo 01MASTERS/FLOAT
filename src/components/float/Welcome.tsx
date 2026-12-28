@@ -35,6 +35,12 @@ type Tip = { Icon: React.ElementType; title: string; text: string };
 
 /** What's new, per feature release. Patch releases have no entry, so they don't show it. */
 const WHATS_NEW: Record<string, Tip[]> = {
+  "3.6": [
+    { Icon: Settings, title: "A new Control Center", text: "Hotspot, airplane mode, Night light and more, one press each." },
+    { Icon: Clock, title: "Your weeks at a glance", text: "The calendar shows five weeks, and tasks can have a time." },
+    { Icon: ListChecks, title: "Answer Claude here", text: "Allow or deny from the island. Turn it on in Settings." },
+    { Icon: Play, title: "Recording? See the time", text: "Snipping Tool and OBS recordings show a timer and Stop." },
+  ],
   "3.5": [
     { Icon: Play, title: "Only media you mean", text: "No more hover previews. Reels and Shorts are up to you: Settings › Island." },
     { Icon: ListChecks, title: "See what your agent does", text: "A live line and a log in the Agents tab, and a popup when a run starts." },

@@ -785,9 +785,13 @@ fn upcoming(events: &[RawParsed], now: DateTime<Utc>) -> Vec<CalendarEvent> {
     out
 }
 
+/// The birthdays script (docs/google-birthdays.gs) answers with a web page when it isn't set up right.
+const SCRIPT_HELP: &str = "The birthdays script didn't answer. Check that Google Calendar API is added under Services, that access is Anyone, and that the link ends in /exec";
+
 /// A readable reason a calendar link failed.
 fn explain(url: &str, e: ureq::Error) -> String {
     match e {
+        ureq::Error::StatusCode(_) if url.contains("script.google.com") => SCRIPT_HELP.into(),
         // Google's "public address" only works for calendars shared publicly.
         ureq::Error::StatusCode(404) if url.contains("calendar.google.com") && url.contains("/public/") => {
             "This is the calendar's public address, and the calendar isn't public. In Google Calendar, copy \"Secret address in iCal format\" instead".into()
@@ -821,7 +825,8 @@ fn fetch(url: &str) -> Result<String, String> {
         .read_to_string()
         .map_err(|e| e.to_string())?;
     if !body.contains("BEGIN:VCALENDAR") {
-        return Err("That link didn't return a calendar".into());
+        let script = url.contains("script.google.com");
+        return Err(if script { SCRIPT_HELP } else { "That link didn't return a calendar" }.into());
     }
     Ok(body)
 }
@@ -829,27 +834,14 @@ fn fetch(url: &str) -> Result<String, String> {
 /// The upcoming events from one or more ICS links (re-downloaded every 10 minutes).
 #[tauri::command]
 pub async fn get_calendar_events(
-    feeds: Option<Vec<CalendarFeedPayload>>,
-    url: Option<String>,
+    feeds: Vec<CalendarFeedPayload>,
     force: Option<bool>,
 ) -> Result<Vec<CalendarEvent>, String> {
     let bypass_cache = force.unwrap_or(false);
-    let active_feeds: Vec<CalendarFeedPayload> = match feeds {
-        Some(f) if !f.is_empty() => f
-            .into_iter()
-            .filter(|feed| feed.enabled && !feed.url.trim().is_empty())
-            .collect(),
-        _ => match url {
-            Some(u) if !u.trim().is_empty() => vec![CalendarFeedPayload {
-                id: "default".into(),
-                label: "Calendar".into(),
-                url: u,
-                enabled: true,
-                color: None,
-            }],
-            _ => Vec::new(),
-        },
-    };
+    let active_feeds: Vec<CalendarFeedPayload> = feeds
+        .into_iter()
+        .filter(|feed| feed.enabled && !feed.url.trim().is_empty())
+        .collect();
 
     if active_feeds.is_empty() {
         return Ok(Vec::new());
@@ -857,6 +849,7 @@ pub async fn get_calendar_events(
 
     let mut all_parsed_events: Vec<RawParsed> = Vec::new();
     let mut feeds_to_fetch: Vec<CalendarFeedPayload> = Vec::new();
+    let mut failed: Option<String> = None;
 
     if !bypass_cache {
         let mut cache_guard = CACHE.lock().unwrap();
@@ -920,12 +913,18 @@ pub async fn get_calendar_events(
                     eprintln!("[CALENDAR] Error fetching feed '{}': {}", feed_label, err);
                     if let Some(entry) = cache_map.get(&clean_url) {
                         all_parsed_events.extend(entry.events.clone());
+                    } else {
+                        failed.get_or_insert(err);
                     }
                 }
             }
         }
     }
 
+    // One broken link mustn't hide the other calendars; with nothing to show, say why.
+    if let Some(err) = failed.filter(|_| all_parsed_events.is_empty()) {
+        return Err(err);
+    }
     Ok(upcoming(&all_parsed_events, Utc::now()))
 }
 
@@ -985,6 +984,7 @@ mod tests {
         let public = "https://calendar.google.com/calendar/ical/me%40gmail.com/public/basic.ics";
         assert!(explain(public, ureq::Error::StatusCode(404)).contains("Secret address in iCal format"));
         assert!(explain("https://outlook.office365.com/x.ics", ureq::Error::StatusCode(404)).contains("private"));
+        assert!(explain("https://script.google.com/macros/s/x/exec", ureq::Error::StatusCode(404)).contains("Anyone"));
     }
 
     /// Debug against a real calendar: FLOAT_CAL_FILE = path holding the link.
@@ -1137,5 +1137,22 @@ mod tests {
 
         let ext = next.iter().find(|e| e.title == "External Invite").unwrap();
         assert!(ext.event_url.as_deref().unwrap().starts_with("https://calendar.google.com/calendar/r/day/2026/1/14"));
+    }
+
+    /// What docs/google-birthdays.gs answers with.
+    #[test]
+    fn reads_the_birthdays_link() {
+        const BIRTHDAYS: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:FLOAT Birthdays\r\nBEGIN:VEVENT\r\nUID:x_20270102\r\nSUMMARY:Sam\\, Jr\r\nDTSTART;VALUE=DATE:20270102\r\nDTEND;VALUE=DATE:20270103\r\nEND:VEVENT\r\nEND:VCALENDAR";
+        let events = parse_events(BIRTHDAYS, Some("Birthdays"), None, Some("https://script.google.com/macros/s/x/exec"));
+        let next = upcoming(&events, Utc.with_ymd_and_hms(2026, 12, 28, 12, 0, 0).unwrap());
+        assert_eq!(next.len(), 1);
+        assert_eq!((next[0].title.as_str(), next[0].kind.as_str(), next[0].all_day), ("Sam, Jr", "birthday", true));
+    }
+
+    #[test]
+    fn a_link_that_fails_says_so() {
+        let feed = CalendarFeedPayload { id: "birthdays".into(), label: "Birthdays".into(), url: "http://example.com".into(), enabled: true, color: None };
+        let result = tauri::async_runtime::block_on(get_calendar_events(vec![feed], None));
+        assert!(result.unwrap_err().contains("https://"));
     }
 }

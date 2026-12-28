@@ -1,6 +1,7 @@
 //! Background monitor for system state the island surfaces as live
 //! activities: output volume (so hardware volume keys show the HUD),
-//! battery / charging, and camera / microphone use.
+//! battery / charging, camera / microphone use, USB drives, and Caps Lock
+//! and the typing language.
 //!
 //! Everything is polled from one thread. Polling is cheap at these rates and
 //! naturally follows audio-device switches without COM callback plumbing.
@@ -26,6 +27,7 @@ const ENDPOINT_REFRESH: Duration = Duration::from_secs(2);
 // GetSystemPowerStatus is nearly free; poll fast so plugging in feels instant.
 const POWER_EVERY: Duration = Duration::from_millis(200);
 const PRIVACY_EVERY: Duration = Duration::from_secs(1);
+const DRIVES_EVERY: Duration = Duration::from_secs(1);
 const LOW_BATTERY_LEVELS: [u8; 2] = [20, 10];
 
 #[derive(Clone, Copy, PartialEq, Serialize)]
@@ -220,6 +222,10 @@ fn run(app: AppHandle) {
     let mut privacy = read_privacy();
     let mut privacy_at = Instant::now();
 
+    let mut keys = crate::keys::Keys::read();
+    let mut drives = crate::drives::Drives::new();
+    let mut drives_at = Instant::now();
+
     let mut mic = crate::micmute::default_mic();
     let mut mic_muted = mic.as_ref().and_then(crate::micmute::read_muted);
     let mut audio_device: Option<String> = cpal::default_host()
@@ -230,6 +236,19 @@ fn run(app: AppHandle) {
 
     loop {
         std::thread::sleep(TICK);
+
+        let next_keys = crate::keys::Keys::read();
+        if let Some(news) = keys.news(next_keys) {
+            let _ = app.emit("key-notice", news);
+        }
+        keys = next_keys;
+
+        if drives_at.elapsed() >= DRIVES_EVERY {
+            drives_at = Instant::now();
+            for news in drives.news() {
+                let _ = app.emit("drive-changed", news);
+            }
+        }
 
         if endpoint_at.elapsed() >= ENDPOINT_REFRESH {
             endpoint = default_endpoint();

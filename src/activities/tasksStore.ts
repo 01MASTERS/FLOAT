@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { saveToDisk } from "../services/persist";
+import { countToday } from "../services/day";
 
 /** A simple local to-do list, stored only on this PC. */
 export interface Task {
@@ -7,6 +8,10 @@ export interface Task {
   title: string;
   done: boolean;
   createdAt: number;
+  /** When to be reminded (Unix ms), if at all. */
+  due?: number;
+  /** It has been. */
+  reminded?: boolean;
 }
 
 const STORAGE_KEY = "float_tasks_v1";
@@ -18,7 +23,7 @@ function load(): Task[] {
     if (!Array.isArray(parsed)) return [];
     return parsed
       .filter((t) => t && typeof t.id === "string" && typeof t.title === "string")
-      .map((t) => ({ id: t.id, title: t.title, done: !!t.done, createdAt: Number(t.createdAt) || 0 }));
+      .map((t) => ({ id: t.id, title: t.title, done: !!t.done, createdAt: Number(t.createdAt) || 0, ...(Number(t.due) > 0 && { due: Number(t.due), reminded: !!t.reminded }) }));
   } catch {
     return [];
   }
@@ -41,10 +46,10 @@ function set(next: Task[]) {
 
 export const taskList = {
   all: () => tasks,
-  add(title: string) {
+  add(title: string, due?: number) {
     const trimmed = title.trim().slice(0, 200);
     if (!trimmed) return;
-    const task: Task = { id: crypto.randomUUID(), title: trimmed, done: false, createdAt: Date.now() };
+    const task: Task = { id: crypto.randomUUID(), title: trimmed, done: false, createdAt: Date.now(), ...(due && { due }) };
     set([task, ...tasks].slice(0, MAX_TASKS));
   },
   updateTitle(id: string, title: string) {
@@ -56,6 +61,8 @@ export const taskList = {
     set(tasks.map((t) => (t.id === id ? { ...t, ...updates } : t)));
   },
   toggle(id: string) {
+    const task = tasks.find((t) => t.id === id);
+    if (task) countToday({ tasks: task.done ? -1 : 1 });
     set(tasks.map((t) => (t.id === id ? { ...t, done: !t.done } : t)));
   },
   remove(id: string) {

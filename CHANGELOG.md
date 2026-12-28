@@ -1,5 +1,25 @@
 # Changelog
 
+## 3.6.0
+
+- **Answer Claude from the island.** When Claude Code asks whether it may run a command or change a file, the island shows it with Allow and Deny. Anything longer than a line opens in the Agents tab first, so you read before you allow. Off until you turn it on in Settings › Live Status; it adds one entry to Claude Code's own settings and takes it out again.
+- **Screen recordings at a glance.** While Snipping Tool (Print Screen, Win+Shift+R) or OBS records, the island shows a red dot, the time and Stop. Then the video, with Play and Show in folder.
+- **A new calendar.** The next five weeks at a glance, with a dot in each calendar's colour, beside the list of what's on. Click a day to go there; the days you are looking at light up.
+- **A new Control Center.** Wi-Fi, Bluetooth, the mobile hotspot and airplane mode beside bars for volume and brightness that you drag anywhere. The round icon switches, the rest opens the list, which now slides in. Sound shows one thing at a time: Output, or a volume bar for each app. More brings one press each for Record, Copy text, Night light, dark mode, stay awake and a second screen. The island says when Wi-Fi, the hotspot or airplane mode changes and when a device joins your hotspot, with a button to copy its password.
+- **Tasks with a time.** Type "call mom at 6pm", "tea in 20 min" or "pay rent tomorrow" and FLOAT reminds you, with Done and 10 min.
+- **Remind me in an hour.** Every message can go away and come back later: 1 h on its popup, In 1 hour under Activity.
+- **Screenshots land on the island.** Copy the text in one, drag it into an app or keep it in the Tray.
+- **Hide while sharing.** Settings › Notifications keeps the island out of shared screens, recordings and screenshots. You still see it.
+- **Trains and flights.** The ones in your calendar are told the evening before an early start and on the day, and count down for the last hour.
+- **Birthdays.** A heads-up three days before, and Send a wish on the day, which opens WhatsApp with the words ready.
+- **USB drives.** Plug one in to see its free space, with Open and Eject.
+- **Live scores.** Follow a cricket or football team: the score on the resting island, and a popup for a wicket, a goal and the result. Off until you pick a sport.
+- **Your day in one line.** After 9 in the evening: tasks done, agent runs and hours of music. On Sundays, your week.
+- **A pet on the island.** It dances to your music, sleeps late at night and throws confetti when a build passes. Settings › Appearance has two, or nobody.
+- **Caps Lock and typing language** show for a moment when they change.
+- **Your birthdays from Google.** Settings › Calendar & Weather has a second link for them, because Google leaves them out of the calendar's own.
+- **Fixed:** changing or clearing the calendar link in Settings was undone, and a link that didn't work still said Connected.
+
 ## 3.5.1
 
 - **One popup, one size.** Whatever pops up, whether from WhatsApp, Gmail, an agent, a download or the battery, is the same black capsule. From the orb, a Windows notification used to open a small grey card of its own. A click on it now opens its app there too; ✕ clears it.

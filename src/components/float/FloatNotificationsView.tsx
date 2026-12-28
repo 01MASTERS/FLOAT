@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { ArrowDownToLine, FolderOpen, Pause, Play, Reply, Share2, X } from "lucide-react";
+import { ArrowDownToLine, Clock3, FolderOpen, Pause, Play, Reply, Share2, X } from "lucide-react";
 import {
   ChromeDownloadItem,
   controlChromeDownload,
@@ -33,6 +33,7 @@ interface FloatNotificationsViewProps {
   onClearFileHistory: () => void;
   mail?: MailStatus | null;
   onClearMail: () => void;
+  onSnooze?: (item: NotificationItem) => void;
   onDismissMail: (id: string) => void;
   onOpenSettings?: (section?: string) => void;
   /** Open with the reply box of this notification. */
@@ -119,9 +120,10 @@ const DismissButton: React.FC<{ label: string; title: string; onDismiss: () => v
 );
 
 /** One notification: a click opens its app, and WhatsApp's can be answered here. */
-const NotificationRow: React.FC<Placed & { item: NotificationItem; exit: RowExit; replying: boolean; onReply: (open: boolean) => void; onDismiss: () => void }> = ({
+const NotificationRow: React.FC<Placed & { item: NotificationItem; exit: RowExit; replying: boolean; onReply: (open: boolean) => void; onSnooze?: () => void; onDismiss: () => void }> = ({
   place,
   item,
+  onSnooze,
   exit,
   replying,
   onReply,
@@ -172,7 +174,7 @@ const NotificationRow: React.FC<Placed & { item: NotificationItem; exit: RowExit
           </span>
         </div>
         {item.body && <span className="notif-body">{item.body}</span>}
-        {(item.canReply || item.code) && !replying && (
+        {(item.canReply || item.code || onSnooze) && !replying && (
           <span className="notif-actions">
             {item.code && <CopyCode code={item.code} className="notif-reply-open" />}
             {item.canReply && (
@@ -187,6 +189,21 @@ const NotificationRow: React.FC<Placed & { item: NotificationItem; exit: RowExit
               >
                 <Reply size={12} strokeWidth={2.4} />
                 Reply
+              </button>
+            )}
+            {onSnooze && (
+              <button
+                type="button"
+                className="notif-reply-open"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSnooze();
+                }}
+                title="Bring it back in an hour"
+                data-no-drag="true"
+              >
+                <Clock3 size={12} strokeWidth={2.4} />
+                In 1 hour
               </button>
             )}
           </span>
@@ -266,6 +283,7 @@ const EMPTY: Record<ActivityTab, string> = { notifs: "No notifications", gmail: 
 export const FloatNotificationsView: React.FC<FloatNotificationsViewProps> = ({
   notifications,
   onDismiss,
+  onSnooze,
   onClearAll,
   chromeDownloads = [],
   fileOps = [],
@@ -422,6 +440,7 @@ export const FloatNotificationsView: React.FC<FloatNotificationsViewProps> = ({
                   exit={rowExit(i, clearing)}
                   replying={replying === entry.item.id}
                   onReply={(open) => setReplying(open ? entry.item.id : null)}
+                  onSnooze={onSnooze && (() => onSnooze(entry.item))}
                   onDismiss={() => onDismiss(entry.item.id)}
                 />
               )

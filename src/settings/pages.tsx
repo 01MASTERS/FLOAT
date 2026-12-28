@@ -37,6 +37,9 @@ import {
   subscribeToChromeDownloads,
   subscribeToMail,
   getCalendarEvents,
+  getClaudeHook,
+  setClaudeHook,
+  getScore,
   getConnectivity,
   getNotificationAccess,
   getShortcuts,
@@ -52,6 +55,7 @@ import {
   UpdateInfo,
 } from "../platform";
 import {
+  CalendarFeedConfig,
   DEFAULT_FLOAT_SETTINGS,
   FloatSettings,
   GLASS_TINT_MAX,
@@ -64,11 +68,14 @@ import {
   subscribeToSettings,
 } from "../services/settings";
 import { DemoKind, requestDemo } from "../services/demo";
+import { scoreLine } from "../services/scores";
 import { saveUpdateCheck } from "../services/updates";
 import type { MessageFrequency } from "../services/hello";
 import type { MediaScope } from "../services/mediaKind";
 import { snippetList, useSnippets } from "../activities/snippetsStore";
 import { isAppointment } from "../components/float/Widgets";
+import { feedOf, withLink } from "../services/calendarFeeds";
+import birthdaysScript from "../../docs/google-birthdays.gs?raw";
 import { GmailIcon } from "../components/float/AppIcon";
 import { AgentIcon, AgentId, agentOf, AgentPet } from "../components/float/AgentMark";
 import { Elapsed } from "../components/float/Elapsed";
@@ -342,6 +349,16 @@ const AppearancePage: React.FC = () => {
             onChange={(messageFrequency) => update({ messageFrequency })}
           />
         </Row>
+        <Row id="day-recap" label="Your day in one line" desc="After 9 in the evening: tasks done, agent runs and music. On Sundays, your week. Counted on this PC only">
+          <button type="button" className="sw-btn" onClick={() => requestDemo("day")}>
+            Show now
+          </button>
+          <Switch label="Your day in one line" on={s.dayRecap} onChange={(dayRecap) => update({ dayRecap })} />
+        </Row>
+        <Row id="pet" label="Island pet" desc="Lives on the resting island, dances to your music, sleeps late at night and celebrates when a build passes">
+          {s.islandPet !== "off" && <AgentPet agent={s.islandPet} mood="idle" height={20} />}
+          <Popup label="Island pet" value={s.islandPet} options={[["off", "Nobody"], ["claude", "The crab"], ["antigravity", "The floater"]] as const} onChange={(islandPet) => update({ islandPet })} />
+        </Row>
       </Group>
     </>
   );
@@ -518,6 +535,25 @@ const NotificationsPage: React.FC = () => {
           <Segmented value={s.singleActivityList ? "one" : "tabs"} options={[["tabs", "Separate tabs"], ["one", "One list"]] as const} onChange={(v) => update({ singleActivityList: v === "one" })} />
         </Row>
       </Group>
+      <Group title="Also tell me about">
+        <Row id="alert-connections" label="Connections" desc="Wi-Fi, the hotspot and who joins it, airplane mode, staying awake">
+          <Switch label="Connections" on={s.connectionAlerts} onChange={(connectionAlerts) => update({ connectionAlerts })} />
+        </Row>
+        <Row id="alert-drives" label="USB drives" desc="Free space, Open and Eject when you plug one in">
+          <Switch label="USB drives" on={s.driveAlerts} onChange={(driveAlerts) => update({ driveAlerts })} />
+        </Row>
+        <Row id="alert-keys" label="Caps Lock and typing language" desc="A short word when either changes">
+          <Switch label="Caps Lock and typing language" on={s.keyAlerts} onChange={(keyAlerts) => update({ keyAlerts })} />
+        </Row>
+        <Row id="alert-screenshots" label="Screenshots" desc={s.clipboardHistory ? "Copy the text, drag it into an app or keep it in the Tray" : "Needs Clipboard history, which is off"} disabled={!s.clipboardHistory}>
+          <Switch label="Screenshots" on={s.screenshotAlerts} disabled={!s.clipboardHistory} onChange={(screenshotAlerts) => update({ screenshotAlerts })} />
+        </Row>
+      </Group>
+      <Group title="Private while sharing" foot="You still see the island. People on your call don't, and neither do screenshots or recordings. Needs Windows 10 version 2004 or newer.">
+        <Row id="hide-capture" label="Hide while sharing my screen">
+          <Switch label="Hide while sharing my screen" on={s.hideFromCapture} onChange={(hideFromCapture) => update({ hideFromCapture })} />
+        </Row>
+      </Group>
       <Group>
         <Row id="notif-windows" label="Windows notification settings" desc="Do not disturb, and which apps may notify">
           <button type="button" className="sw-btn" onClick={() => openSettingsPage("notifications")}>
@@ -579,43 +615,100 @@ const ClipboardPage: React.FC = () => {
   );
 };
 
-/** Whether the calendar link works, or why not. */
-const CalendarStatus: React.FC<{ url: string }> = ({ url }) => {
+/** Whether a calendar link works, or why not. */
+const CalendarStatus: React.FC<{ feed?: CalendarFeedConfig }> = ({ feed }) => {
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   useEffect(() => {
     setStatus(null);
-    if (!url.trim()) return;
+    if (!feed) return;
+    const birthdays = feed.id === "birthdays";
     let cancelled = false;
     setStatus({ ok: true, text: "Checking the link…" });
-    getCalendarEvents(url)
+    getCalendarEvents([feed])
       .then((events) => {
         if (cancelled) return;
-        const next = events.find(isAppointment);
+        const next = events.find((e) => birthdays || isAppointment(e));
         setStatus({
           ok: true,
           text: next
-            ? `Connected · next: ${next.title}, ${new Date(next.start).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}`
-            : "Connected · no upcoming meetings in the next 30 days",
+            ? `Connected · next: ${next.title}, ${new Date(next.start).toLocaleString(undefined, birthdays ? { weekday: "short", day: "numeric", month: "short" } : { weekday: "short", hour: "numeric", minute: "2-digit" })}`
+            : birthdays ? "Connected · no birthdays in the next year" : "Connected · no upcoming meetings in the next 30 days",
         });
       })
       .catch((e) => !cancelled && setStatus({ ok: false, text: String(e) }));
     return () => {
       cancelled = true;
     };
-  }, [url]);
+  }, [feed?.url]);
+  return status ? <span className={`sw-status ${status.ok ? "ok" : "error"}`}>{status.text}</span> : null;
+};
+
+/** The match it found, or that there is none. */
+const ScoreStatus: React.FC<{ sport: string; team: string }> = ({ sport, team }) => {
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    setStatus(null);
+    if (sport === "off" || !team) return;
+    let cancelled = false;
+    getScore(sport, team)
+      .then((m) => !cancelled && setStatus({ ok: true, text: m ? `${scoreLine(m)}${m.summary ? ` · ${m.summary}` : ""}` : `No match of ${team} right now` }))
+      .catch(() => !cancelled && setStatus({ ok: false, text: "Couldn't reach the scoreboard" }));
+    return () => {
+      cancelled = true;
+    };
+  }, [sport, team]);
   return status ? <span className={`sw-status ${status.ok ? "ok" : "error"}`}>{status.text}</span> : null;
 };
 
 const CalendarPage: React.FC = () => {
   const [s, update] = useSettings();
+  const [copied, setCopied] = useState(false);
+  const main = feedOf(s.calendarFeeds, "main");
+  const birthdays = feedOf(s.calendarFeeds, "birthdays");
   return (
     <>
       <Group title="Calendar" foot="In Google Calendar: Settings › your calendar › Integrate calendar › Secret address in iCal format. Outlook and iCloud have one too. FLOAT downloads it to show your next event.">
-        <Row id="calendar" label="Calendar link" desc={<CalendarStatus url={s.calendarUrl} />}>
-          <Field label="Calendar link" value={s.calendarUrl} placeholder="https://…/basic.ics" onCommit={(calendarUrl) => update({ calendarUrl })} />
+        <Row id="calendar" label="Calendar link" desc={<CalendarStatus feed={main} />}>
+          <Field label="Calendar link" value={main?.url ?? ""} placeholder="https://…/basic.ics" onCommit={(calendarUrl) => update({ calendarUrl, calendarFeeds: withLink(s.calendarFeeds, "main", calendarUrl) })} />
         </Row>
         <Row id="meetings" label="Meeting countdown" desc="Your next meeting in the island 10 minutes before, with Join for Teams, Zoom and Meet">
           <Switch label="Meeting countdown" on={s.meetingAlerts} onChange={(meetingAlerts) => update({ meetingAlerts })} />
+        </Row>
+        <Row id="travel" label="Trains and flights" desc="Told the evening before an early one and on the day, then counted down for the last hour. By the calendar: FLOAT doesn't know about delays">
+          <Switch label="Trains and flights" on={s.travelAlerts} onChange={(travelAlerts) => update({ travelAlerts })} />
+        </Row>
+      </Group>
+      <Group
+        title="Google birthdays"
+        foot="Google leaves birthdays out of the calendar link, so a small script of your own passes them on. It only reads. Copy the script and paste it over what's in the page that opens. Next to Services press +, pick Google Calendar API and Add. Then Deploy › New deployment › Web app, with access for Anyone, and paste the Web app URL here. Like the calendar link, that URL is a secret: whoever has it can see the birthdays."
+      >
+        <Row id="birthdays-script" label="Birthdays script" desc="Copies it and opens Google Apps Script">
+          <button
+            type="button"
+            className="sw-btn"
+            onClick={() =>
+              navigator.clipboard
+                .writeText(birthdaysScript)
+                .then(() => {
+                  setCopied(true);
+                  return openUrl("https://script.google.com/home/projects/create");
+                })
+                .catch(() => {})
+            }
+          >
+            {copied ? "Copied" : "Copy script"}
+          </button>
+        </Row>
+        <Row id="birthdays" label="Birthdays link" desc={<CalendarStatus feed={birthdays} />}>
+          <Field label="Birthdays link" value={birthdays?.url ?? ""} placeholder="https://script.google.com/…/exec" onCommit={(url) => update({ calendarFeeds: withLink(s.calendarFeeds, "birthdays", url) })} />
+        </Row>
+      </Group>
+      <Group title="Live scores" foot="Asks ESPN's public scoreboard for the sport's matches while this is on; which team you follow stays on this PC. ESPN can change it without notice, so scores may stop working one day.">
+        <Row id="score-sport" label="Sport">
+          <Popup label="Sport" value={s.scoreSport} options={[["off", "Off"], ["cricket", "Cricket"], ["soccer", "Football"]] as const} onChange={(scoreSport) => update({ scoreSport })} />
+        </Row>
+        <Row id="score-team" label="Team" desc={<ScoreStatus sport={s.scoreSport} team={s.scoreTeam} />} disabled={s.scoreSport === "off"}>
+          <Field label="Team" width={200} value={s.scoreTeam} placeholder="e.g. India" onCommit={(scoreTeam) => update({ scoreTeam })} />
         </Row>
       </Group>
       <Group title="Weather" foot="Sends your city name to open-meteo.com. Without a city, ip-api.com or freeipapi.com finds it from your IP address.">
@@ -655,7 +748,8 @@ const PrivacyPage: React.FC = () => {
         <Row id="p-updates" label="Check for updates" desc="Asks GitHub for the latest version number, once a day">
           <Switch label="Check for updates" on={s.autoUpdateCheck} onChange={(autoUpdateCheck) => update({ autoUpdateCheck })} />
         </Row>
-        <Row id="p-calendar" label="Calendar" desc={s.calendarUrl ? "Downloads your calendar from the link you added" : "Off until you add a calendar link"} />
+        <Row id="p-calendar" label="Calendar" desc={s.calendarFeeds.length > 0 ? "Downloads your calendar from the links you added" : "Off until you add a calendar link"} />
+        <Row id="p-scores" label="Live scores" desc={s.scoreSport === "off" ? "Off until you pick a sport" : "Asks ESPN for the matches of your sport, not for your team"} />
       </Group>
     </>
   );
@@ -741,7 +835,7 @@ async function copyDiagnostics(): Promise<void> {
     `Screen: ${screen.width}x${screen.height} @ ${Math.round(devicePixelRatio * 100)}%, language ${navigator.language}`,
     `Island: ${s.islandShape}, ${s.visualStyle}, idle ${s.idleBehavior}, hover ${s.openOnHover ? s.hoverDelay : "off"}`,
     `Notifications: ${s.notificationPresence ? "on" : "off"}`,
-    `Online features: weather ${s.weatherEnabled ? "on" : "off"}, calendar ${s.calendarUrl ? "linked" : "none"}, lyrics ${s.syncedLyrics ? "on" : "off"}, update check ${s.autoUpdateCheck ? "on" : "off"}`,
+    `Online features: weather ${s.weatherEnabled ? "on" : "off"}, calendar ${s.calendarFeeds.length > 0 ? "linked" : "none"}, lyrics ${s.syncedLyrics ? "on" : "off"}, scores ${s.scoreSport}, update check ${s.autoUpdateCheck ? "on" : "off"}`,
     `Changed shortcuts: ${Object.keys(s.shortcuts).join(", ") || "none"}`,
   ].join("\n");
   const report = await invoke<string>("diagnostics", { ui });
@@ -992,6 +1086,33 @@ const DemoButtons: React.FC<{ kinds: [DemoKind, string][] }> = ({ kinds }) => (
 );
 
 /** Every live feature and what it is doing right now. */
+/** Opt-in: this one changes a file of Claude Code's. */
+const ClaudeAsks: React.FC = () => {
+  const [on, setOn] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    getClaudeHook().then(setOn).catch(() => setOn(false));
+  }, []);
+  return (
+    <Group
+      title="Answer Claude from the island"
+      foot="Adds one entry to Claude Code's own settings (.claude\settings.json in your user folder) that sends its permission questions to FLOAT on this PC, and keeps a copy of the file as it was. Turning this off takes the entry out again. Without an answer within a minute, or with FLOAT closed, Claude asks in its own window. Allow lets Claude do what the island shows, so read it first."
+    >
+      <Row id="claude-asks" label="Allow or deny from the island" desc={error ? <span className="sw-status error">{error}</span> : "When Claude Code asks whether it may run a command or change a file"}>
+        <Switch
+          label="Allow or deny from the island"
+          on={!!on}
+          disabled={on === null}
+          onChange={(next) => {
+            setError(null);
+            setClaudeHook(next).then(setOn).catch((e) => setError(String(e)));
+          }}
+        />
+      </Row>
+    </Group>
+  );
+};
+
 const LiveStatusPage: React.FC = () => {
   const [s] = useSettings();
   const [bridge, setBridge] = useState<BridgeInfo | null>(null);
@@ -1059,6 +1180,7 @@ const LiveStatusPage: React.FC = () => {
           <DemoButtons kinds={[["download", "Download"], ["extract", "Extract"], ["copy", "Copy"], ["move", "Move"]]} />
         </Row>
       </Group>
+      <ClaudeAsks />
       <Group title="Agents & Builds" foot="Their steps are in the island's Agents tab.">
         {agentRow("live-claude", "Claude Code", "claude", bridge?.claudeFound)}
         {agentRow("live-agy", "Antigravity", "antigravity", bridge?.antigravityFound)}
@@ -1214,21 +1336,21 @@ export const SECTIONS: Section[][] = [
   [
     { id: "general", title: "General", blurb: "Your name, startup, your data and backups.", Icon: Settings2, tile: ["#9a9aa1", "#6e6e75"], Page: GeneralPage, rows: [["name", "Your name", "user hello greeting call me"], ["autostart", "Open at login", "startup boot launch"], ["fullscreen", "Hide in full screen", "games"], ["downloads", "Downloads and file progress", "nearby share copy move extract zip"], ["export", "Back up everything", "export backup save data"], ["import", "Restore from a backup", "import restore"], ["backups", "Daily backups", "backup folder"], ["reset", "Reset all settings", "defaults"]] },
     { id: "setup", title: "Setup Guide", blurb: "Permissions, the browser extension and your AI agents.", Icon: Compass, tile: ["#30d158", "#1f9d45"], Page: SetupGuidePage, rows: [["setup-win-notifs", "Windows permissions"], ["setup-ext-files", "Get the Chrome extension", "companion install download"], ["setup-ext-status", "Chrome extension link", "connected"], ["setup-gmail-status", "Gmail", "unread mail"], ["setup-agy-status", "Antigravity tasks", "ai agent"], ["setup-claude-status", "Claude Code tasks", "ai agent"], ["setup-build-cmd", "Your own builds", "script progress"], ["setup-cal", "Calendar setup"], ["setup-wx", "Weather setup"]] },
-    { id: "status", title: "Live Status", blurb: "What each live feature is doing right now.", Icon: Activity, tile: ["#ff9f0a", "#ff6b00"], Page: LiveStatusPage, rows: [["try-agents", "Try agents and builds", "sample demo test mock preview"], ["try-files", "Try downloads and files", "sample demo test mock preview zip copy move"], ["live-claude", "Claude Code status", "ai agent running build"], ["live-agy", "Antigravity status", "ai agent running build"], ["live-builds", "Your own builds status"], ["live-ext", "Extension status", "chrome linked"], ["live-media", "Media tabs"], ["live-downloads", "Downloads status"], ["live-mail", "Gmail status"], ["live-notifs", "Notifications status"]] },
+    { id: "status", title: "Live Status", blurb: "What each live feature is doing right now.", Icon: Activity, tile: ["#ff9f0a", "#ff6b00"], Page: LiveStatusPage, rows: [["try-agents", "Try agents and builds", "sample demo test mock preview"], ["try-files", "Try downloads and files", "sample demo test mock preview zip copy move"], ["claude-asks", "Answer Claude from the island", "permission allow deny approve hook"], ["live-claude", "Claude Code status", "ai agent running build"], ["live-agy", "Antigravity status", "ai agent running build"], ["live-builds", "Your own builds status"], ["live-ext", "Extension status", "chrome linked"], ["live-media", "Media tabs"], ["live-downloads", "Downloads status"], ["live-mail", "Gmail status"], ["live-notifs", "Notifications status"]] },
     { id: "island", title: "Island", blurb: "Its shape, size and motion.", Icon: IslandGlyph, tile: ["#3a3a3c", "#000000"], Page: IslandPage, rows: [["shape", "Shape", "notch pill"], ["idle", "When idle", "orb"], ["autohide", "Auto-hide pill", "hide top center reveal always visible"], ["clock", "Show the time", "clock date"], ["seconds", "Show seconds", "clock time"], ["width", "Activity width", "size"], ["orb", "Orb size"], ["media-scope", "Which media to show", "youtube shorts reels instagram video live stream music spotify player"], ["animation", "Animation", "spring motion"]] },
-    { id: "appearance", title: "Appearance", blurb: "Black, glass, music waves and a bit of fun.", Icon: Palette, tile: ["#5e9bff", "#2a5cff"], Page: AppearancePage, rows: [["style", "Style", "glass black auto"], ["tint", "Glass tint", "transparency"], ["waves", "Music waves", "visualizer glow"], ["christmas", "Christmas snow", "holiday tree winter festive theme"], ["newyear", "New Year fireworks", "holiday party 2027 countdown festive theme"], ["messages", "Friendly messages", "hello greeting startup fun frequency how often reminders"]] },
+    { id: "appearance", title: "Appearance", blurb: "Black, glass, music waves and a bit of fun.", Icon: Palette, tile: ["#5e9bff", "#2a5cff"], Page: AppearancePage, rows: [["style", "Style", "glass black auto"], ["tint", "Glass tint", "transparency"], ["waves", "Music waves", "visualizer glow"], ["christmas", "Christmas snow", "holiday tree winter festive theme"], ["newyear", "New Year fireworks", "holiday party 2027 countdown festive theme"], ["messages", "Friendly messages", "hello greeting startup fun frequency how often reminders"], ["day-recap", "Your day in one line", "recap summary week sunday evening"], ["pet", "Island pet", "crab animal dance sleep fun"]] },
   ],
   [
     { id: "mouse", title: "Mouse & Touch", blurb: "Hover, scroll, click and touch.", Icon: MousePointer2, tile: ["#4fb3ff", "#0a84ff"], Page: MousePage, rows: [["hover", "Open on hover"], ["delay", "Hover delay"], ["scroll", "Scroll for volume"], ["skip", "Swipe sideways to skip", "track"], ["middle", "Middle-click to play or pause"]] },
     { id: "keyboard", title: "Keyboard", blurb: "Shortcuts that work from anywhere.", Icon: Keyboard, tile: ["#a3a3aa", "#76767d"], Page: KeyboardPage, rows: [["key-open", "Open FLOAT shortcut", "hotkey"], ["key-search", "Search shortcut", "hotkey"], ["key-paste", "Paste shortcut", "hotkey clipboard"], ["key-text", "Copy Text shortcut", "hotkey ocr"], ["key-mic", "Mute microphone shortcut", "hotkey mic"]] },
   ],
   [
-    { id: "notifications", title: "Notifications", blurb: "Banners and the unread dot.", Icon: Bell, tile: ["#ff6961", "#ff3b30"], Page: NotificationsPage, rows: [["notif-presence", "Show notifications"], ["notif-preview", "Preview banners"], ["notif-content", "Show message text", "privacy"], ["notif-list", "Activity tab", "separate tabs single combined list gmail downloads"], ["notif-windows", "Windows notification settings", "do not disturb"]] },
+    { id: "notifications", title: "Notifications", blurb: "Banners and the unread dot.", Icon: Bell, tile: ["#ff6961", "#ff3b30"], Page: NotificationsPage, rows: [["notif-presence", "Show notifications"], ["notif-preview", "Preview banners"], ["notif-content", "Show message text", "privacy"], ["notif-list", "Activity tab", "separate tabs single combined list gmail downloads"], ["alert-connections", "Connection alerts", "wifi hotspot airplane mode tethering"], ["alert-drives", "USB drives", "eject stick pen drive safely remove"], ["alert-keys", "Caps Lock and typing language", "keyboard layout input"], ["alert-screenshots", "Screenshots", "snipping tool capture"], ["hide-capture", "Hide while sharing my screen", "privacy screen share meeting record"], ["notif-windows", "Windows notification settings", "do not disturb"]] },
     { id: "clipboard", title: "Clipboard", blurb: "History and pinned snippets.", Icon: ClipboardList, tile: ["#ffb340", "#ff9500"], Page: ClipboardPage, rows: [["clip-history", "Clipboard history"], ["clip-clear", "Clear history"], ["snippet-add", "Pinned snippets", "pin paste"]] },
-    { id: "calendar", title: "Calendar & Weather", blurb: "Your next meeting and the weather on Home.", Icon: CalendarDays, tile: ["#ff6961", "#e0352b"], Page: CalendarPage, rows: [["calendar", "Calendar link", "ics google outlook"], ["meetings", "Meeting countdown", "join teams zoom meet"], ["weather", "Show weather"], ["city", "City"], ["units", "Units", "celsius fahrenheit"]] },
+    { id: "calendar", title: "Calendar & Weather", blurb: "Your next meeting and the weather on Home.", Icon: CalendarDays, tile: ["#ff6961", "#e0352b"], Page: CalendarPage, rows: [["calendar", "Calendar link", "ics google outlook"], ["birthdays", "Birthdays link", "google birthday script"], ["meetings", "Meeting countdown", "join teams zoom meet"], ["travel", "Trains and flights", "trip travel departure bus"], ["score-sport", "Live scores", "cricket football soccer sport"], ["score-team", "Team", "cricket football india"], ["weather", "Show weather"], ["city", "City"], ["units", "Units", "celsius fahrenheit"]] },
   ],
   [
-    { id: "privacy", title: "Privacy", blurb: "What stays on your PC, and what doesn't.", Icon: Hand, tile: ["#5ea9ff", "#1f6fff"], Page: PrivacyPage, rows: [["p-weather", "Weather privacy"], ["p-lyrics", "Synced lyrics"], ["p-updates", "Update check"], ["p-calendar", "Calendar privacy"]] },
+    { id: "privacy", title: "Privacy", blurb: "What stays on your PC, and what doesn't.", Icon: Hand, tile: ["#5ea9ff", "#1f6fff"], Page: PrivacyPage, rows: [["p-weather", "Weather privacy"], ["p-lyrics", "Synced lyrics"], ["p-updates", "Update check"], ["p-calendar", "Calendar privacy"], ["p-scores", "Live scores privacy"]] },
     { id: "performance", title: "Performance", blurb: "How light FLOAT is on your PC.", Icon: ChartArea, tile: ["#5ad1c8", "#1fa39a"], Page: PerformancePage, rows: [["memory", "Memory use", "ram graph chart usage stats megabytes resource"]] },
     { id: "updates", title: "Updates", blurb: "New versions of FLOAT.", Icon: RefreshCw, tile: ["#8e8e93", "#5f5f66"], Page: UpdatesPage, rows: [["u-now", "Check for updates", "version"], ["u-auto", "Check automatically"]] },
     { id: "about", title: "About", blurb: "Version, source and feedback.", Icon: Info, tile: ["#5ea9ff", "#1f6fff"], Page: AboutPage, rows: [["a-whatsnew", "What's new", "release notes"], ["a-source", "Source code", "github"], ["a-feedback", "Feedback", "bug report"], ["a-diagnostics", "Copy diagnostics", "troubleshooting log error report"], ["a-log", "Log file", "errors crash"]] },

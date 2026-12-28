@@ -60,14 +60,18 @@ fn com_init() {
 const RADIOS_FOR: Duration = Duration::from_secs(30);
 static RADIOS: Mutex<Option<(Instant, Vec<Radio>)>> = Mutex::new(None);
 
-fn radio(kind: RadioKind) -> Option<Radio> {
-    let mut cache = RADIOS.lock().ok()?;
+pub fn radios() -> Vec<Radio> {
+    let Ok(mut cache) = RADIOS.lock() else { return Vec::new() };
     if cache.as_ref().map_or(true, |(at, _)| at.elapsed() >= RADIOS_FOR) {
-        let radios = Radio::GetRadiosAsync().ok()?.get().ok()?;
-        *cache = Some((Instant::now(), radios.into_iter().collect()));
+        if let Ok(radios) = Radio::GetRadiosAsync().and_then(|op| op.get()) {
+            *cache = Some((Instant::now(), radios.into_iter().collect()));
+        }
     }
-    let (_, radios) = cache.as_ref()?;
-    radios.iter().find(|r| r.Kind().ok() == Some(kind)).cloned()
+    cache.as_ref().map(|(_, radios)| radios.clone()).unwrap_or_default()
+}
+
+fn radio(kind: RadioKind) -> Option<Radio> {
+    radios().into_iter().find(|r| r.Kind().ok() == Some(kind))
 }
 
 fn radio_on(kind: RadioKind) -> (bool, bool) {
@@ -129,8 +133,14 @@ fn run(app: AppHandle) {
         let _ = op.get();
     }
     let mut state = read_state();
+    let mut quick = crate::quick::read(false);
     loop {
         std::thread::sleep(POLL_EVERY);
+        let next_quick = crate::quick::read(false);
+        if next_quick != quick {
+            let _ = app.emit("quick-changed", next_quick.clone());
+            quick = next_quick;
+        }
         let next = read_state();
         if next == state {
             continue;
@@ -154,7 +164,7 @@ pub fn init(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(move || {
         com_init();
         f()
@@ -191,8 +201,8 @@ pub async fn set_radio(app: AppHandle, kind: String, on: bool) -> Result<Connect
 }
 
 fn settings_page_uri(page: &str) -> Result<String, String> {
-    const PAGES: [&str; 6] =
-        ["network-wifi", "bluetooth", "sound", "batterysaver", "notifications", "privacy-notifications"];
+    const PAGES: [&str; 8] =
+        ["network-wifi", "network-mobilehotspot", "nightlight", "bluetooth", "sound", "batterysaver", "notifications", "privacy-notifications"];
     if PAGES.contains(&page) {
         Ok(format!("ms-settings:{page}"))
     } else {

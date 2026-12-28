@@ -127,6 +127,47 @@
   }
 }
 
+/* The pet that lives on the island (IslandPet.tsx). */
+.agent-pet.idle .pet-eyes {
+  transform-origin: 50% 50%;
+  animation: pet-blink 3.2s linear var(--pet-rounds);
+}
+
+.agent-pet.sleep .pet-body {
+  transform: translateY(1px) scaleY(0.9);
+  transform-origin: 50% 100%;
+  opacity: 0.75;
+}
+
+.agent-pet.dance .pet-body {
+  transform-origin: 50% 100%;
+  animation: pet-dance 0.5s ease-in-out var(--pet-rounds) alternate;
+}
+
+.agent-pet.dance .pet-arm {
+  animation: pet-wave 0.25s steps(2, jump-none) var(--pet-rounds) alternate;
+}
+
+.agent-pet.dance .pet-arm.left {
+  animation-direction: alternate-reverse;
+}
+
+.agent-pet.party .pet-body {
+  animation: pet-hop 0.3s cubic-bezier(0.3, 0, 0.4, 1) 10 alternate;
+}
+
+@keyframes pet-dance {
+  from {
+    transform: rotate(-7deg) translateY(0);
+  }
+  50% {
+    transform: rotate(0) translateY(-1.4px);
+  }
+  to {
+    transform: rotate(7deg) translateY(0);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .agent-pet * {
     animation: none !important;

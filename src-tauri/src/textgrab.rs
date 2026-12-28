@@ -178,7 +178,7 @@ fn crop(c: &Capture, x: i32, y: i32, w: i32, h: i32) -> Option<(Vec<u8>, i32, i3
     Some((out, ow, oh))
 }
 
-fn recognize(bgra: &[u8], w: i32, h: i32) -> windows::core::Result<Vec<String>> {
+pub fn recognize(bgra: &[u8], w: i32, h: i32) -> windows::core::Result<Vec<String>> {
     let buffer = CryptographicBuffer::CreateFromByteArray(bgra)?;
     let bitmap = SoftwareBitmap::CreateCopyWithAlphaFromBuffer(&buffer, BitmapPixelFormat::Bgra8, w, h, BitmapAlphaMode::Premultiplied)?;
     let engine = OcrEngine::TryCreateFromUserProfileLanguages().map_err(|_| {

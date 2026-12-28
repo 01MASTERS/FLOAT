@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from "react";
-import { CalendarClock, Video, X } from "lucide-react";
+import { Bus, CalendarClock, Plane, TrainFront, Video, X } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { MeetingActivity } from "../../activities/types";
 import "./Meeting.css";
+
+export const TRAVEL_ICONS = { train: TrainFront, flight: Plane, bus: Bus };
 
 /** "in 4 min", "in 30 s", "now", "started 2 min ago". */
 function untilLabel(start: number, now: number): string {
@@ -13,7 +15,7 @@ function untilLabel(start: number, now: number): string {
   return `started ${Math.round(-s / 60)} min ago`;
 }
 
-/** The next meeting, counting down, with Join when it has a link. */
+/** The next meeting or departure, counting down, with Join when it has a link. */
 export const MeetingPill: React.FC<{ activity: MeetingActivity; onDismiss: () => void }> = ({ activity, onDismiss }) => {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -21,10 +23,11 @@ export const MeetingPill: React.FC<{ activity: MeetingActivity; onDismiss: () =>
     return () => clearInterval(id);
   }, []);
   const soon = activity.start - now < 2 * 60_000;
+  const Icon = activity.by ? TRAVEL_ICONS[activity.by] : CalendarClock;
 
   return (
     <div className="meeting-pill">
-      <CalendarClock className={`meeting-icon ${soon ? "soon" : ""}`} strokeWidth={2.2} />
+      <Icon className={`meeting-icon ${soon ? "soon" : ""} ${activity.by ? "travel" : ""}`} strokeWidth={2.2} />
       <span className="meeting-title">{activity.title}</span>
       <span className={`meeting-when ${soon ? "soon" : ""}`}>{untilLabel(activity.start, now)}</span>
       {activity.joinUrl ? (

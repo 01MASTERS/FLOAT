@@ -6,6 +6,10 @@
   min-width: 0;
 }
 
+.meeting-icon.travel {
+  color: var(--tint);
+}
+
 .meeting-icon {
   width: 16px;
   height: 16px;

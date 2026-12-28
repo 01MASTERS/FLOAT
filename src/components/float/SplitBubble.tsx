@@ -7,7 +7,9 @@ import { AudioBars } from "./AudioBars";
 import { TimerIcon } from "./Timer";
 import { FILE_OP_ICONS } from "./StatusHud";
 import { AgentIcon, agentOf } from "./AgentMark";
-import { ArrowDownToLine, CalendarClock } from "lucide-react";
+import { ArrowDownToLine, CalendarClock, Trophy } from "lucide-react";
+import { TRAVEL_ICONS } from "./Meeting";
+import { CardIcon } from "./CardHud";
 import "./SplitBubble.css";
 
 interface SplitBubbleProps {
@@ -42,7 +44,13 @@ export const SplitBubble: React.FC<SplitBubbleProps> = ({ activity, size, gap, d
       ) : activity.kind === "timer" ? (
         <TimerIcon />
       ) : activity.kind === "meeting" ? (
-        <CalendarClock size={16} strokeWidth={2.2} color="var(--red)" />
+        <MeetingIcon by={activity.by} />
+      ) : activity.kind === "recording" ? (
+        <span className="recording-dot" />
+      ) : activity.kind === "score" ? (
+        <Trophy size={16} strokeWidth={2.2} color="#ffd60a" />
+      ) : activity.kind === "card" && activity.icon ? (
+        <CardIcon icon={activity.icon} />
       ) : activity.kind === "chromeDownload" || activity.kind === "antigravityTask" || activity.kind === "fileOp" ? (
         <WorkIcon work={activity} />
       ) : (
@@ -50,6 +58,11 @@ export const SplitBubble: React.FC<SplitBubbleProps> = ({ activity, size, gap, d
       )}
     </motion.button>
   );
+};
+
+const MeetingIcon: React.FC<{ by?: keyof typeof TRAVEL_ICONS }> = ({ by }) => {
+  const Icon = by ? TRAVEL_ICONS[by] : CalendarClock;
+  return <Icon size={16} strokeWidth={2.2} color={by ? "var(--tint)" : "var(--red)"} />;
 };
 
 /** A download or task in progress, as small as it gets. */

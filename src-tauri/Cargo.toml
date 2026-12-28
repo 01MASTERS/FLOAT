@@ -1,6 +1,6 @@
 [package]
 name = "float"
-version = "3.5.1"
+version = "3.6.0"
 description = "FLOAT Dynamic Island for Windows"
 authors = ["Sahaj Alatage"]
 edition = "2021"
@@ -29,7 +29,7 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-drag = "2"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 win-gsmtc = "0.1.0"
 tokio = { version = "1", features = ["sync", "time"] }
 base64 = "0.23.1"
@@ -45,5 +45,5 @@ sha2 = "0.10"
 webview2-com = "0.39"
 windows-core = "0.62"
 rusqlite = { version = "0.41.1", features = ["bundled"] }
-windows = { version = "0.48", features = ["Media_Audio", "Media_Control", "Media_Devices", "Media_Ocr", "Graphics_Imaging", "Security_Cryptography", "Storage_Streams", "Foundation", "UI_Notifications", "Data_Xml_Dom", "UI_Notifications_Management", "ApplicationModel", "Devices_Radios", "Devices_WiFi", "Security_Credentials", "Devices_Bluetooth", "Devices_Enumeration", "Networking_Connectivity", "Foundation_Collections", "Win32_Foundation", "Win32_Devices_Bluetooth", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Properties", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_WinRT", "Win32_System_WinRT_Composition", "UI_Composition", "UI_Composition_Desktop", "Graphics_Effects", "Win32_System_WinRT_Graphics_Direct2D", "implement", "System", "Foundation_Numerics", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_Media_KernelStreaming", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_RestartManager", "Win32_NetworkManagement_IpHelper", "Win32_System_LibraryLoader", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Power", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_IO", "Win32_Security", "Win32_Storage_FileSystem", "Win32_UI_Accessibility", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_UI_Notifications"] }
+windows = { version = "0.48", features = ["Media_Audio", "Media_Control", "Media_Devices", "Media_Ocr", "Graphics_Imaging", "Security_Cryptography", "Storage_Streams", "Foundation", "UI_Notifications", "Data_Xml_Dom", "UI_Notifications_Management", "ApplicationModel", "Devices_Radios", "Devices_WiFi", "Security_Credentials", "Devices_Bluetooth", "Devices_Enumeration", "Networking_Connectivity", "Networking_NetworkOperators", "Foundation_Collections", "Win32_Foundation", "Win32_Devices_Bluetooth", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Properties", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_WinRT", "Win32_System_WinRT_Composition", "UI_Composition", "UI_Composition_Desktop", "Graphics_Effects", "Win32_System_WinRT_Graphics_Direct2D", "implement", "System", "Foundation_Numerics", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_Media_KernelStreaming", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_RestartManager", "Win32_NetworkManagement_IpHelper", "Win32_System_LibraryLoader", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Power", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_SystemServices", "Win32_Globalization", "Win32_UI_TextServices", "Win32_Security", "Win32_Storage_FileSystem", "Win32_UI_Accessibility", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_UI_Notifications"] }
 

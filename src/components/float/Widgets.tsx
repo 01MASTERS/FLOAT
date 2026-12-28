@@ -252,9 +252,9 @@ export const StatsStrip: React.FC = () => {
       clearInterval(timer);
     };
   }, []);
-  if (!stats) return <div className="cc-card stats-strip" />;
+  if (!stats) return <div className="stats-strip" />;
   return (
-    <div className="cc-card stats-strip">
+    <div className="stats-strip">
       <Meter label="CPU" percent={stats.cpu} />
       <Meter label="RAM" percent={(stats.memoryUsed / stats.memoryTotal) * 100} />
       <span className="stat net" title="Download / upload">

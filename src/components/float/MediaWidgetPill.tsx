@@ -5,15 +5,18 @@ import { PlayPauseIcon, usePlayPause } from './PlayPause';
 import { mediaTimeline } from './mediaTimeline';
 import { useAlbumArt } from './useAlbumArt';
 import { AudioBars } from './AudioBars';
+import { IslandPet } from './IslandPet';
+import type { IslandPet as Pet } from '../../services/settings';
 import './MediaWidgetPill.css';
 
 interface Props {
   media: MediaSession;
   sessionCount?: number;
   isPreview?: boolean;
+  pet?: Pet;
 }
 
-export const MediaWidgetPill: React.FC<Props> = ({ media, sessionCount = 1, isPreview = false }) => {
+export const MediaWidgetPill: React.FC<Props> = ({ media, sessionCount = 1, isPreview = false, pet = 'off' }) => {
   const albumArt = useAlbumArt(media);
   const [playing, togglePlay] = usePlayPause(media);
   const fillRef = useRef<HTMLDivElement>(null);
@@ -181,6 +184,9 @@ export const MediaWidgetPill: React.FC<Props> = ({ media, sessionCount = 1, isPr
             ●{sessionCount}
           </span>
         )}
+
+        {/* It dances along, where the badges leave room. */}
+        {!isLive && sessionCount === 1 && <IslandPet pet={pet} mood={playing ? "dance" : "idle"} />}
 
         <AudioBars className="equalizer-bars" barClass="bar" count={5} playing={playing} />
 

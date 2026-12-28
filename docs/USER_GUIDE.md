@@ -202,11 +202,17 @@ To view stored notifications at any time:
 Things you do are on the left of the top bar; system things are on the right.
 
 1. **Home (house)**: Just the player (album art, title, artist, the current lyric line when Synced Lyrics is on, progress scrubber and controls), or a large clock when nothing is playing. Beneath it is one line: the time, the weather (if enabled), and your next calendar event or, failing that, your next task.
-2. **Tray (inbox)**: Two sections. **Files** holds what you dropped on the notch: drag a tile out into any app, double-click to open it, hover for *Show in Explorer* and *Remove*. **Clipboard** holds recent copied text and images: click a card to copy it again.
-3. **Tasks (check)**: A to-do list. Type into *New task* and press Enter; click the circle to tick a task off; hover a task to delete it; **Clear done** removes finished tasks. Tasks are stored only on this PC.
-4. **Timer (stopwatch)**: The big readout is editable: click the minutes or seconds, type any duration, and press Enter (or the play button). Presets sit beneath it, and your last custom duration is remembered. Switch to **Stopwatch** with the control at the top.
-5. **Notifications (bell)**: Notification history, newest first. A dot on the bell means there are some. Press ✕ on a row to clear just that one, or **Clear all**.
-6. **Controls (sliders)**: Wi-Fi and Bluetooth switches, volume and brightness sliders, the battery, and a CPU / memory / network strip (click CPU or RAM for Task Manager). The device under the volume slider opens the sound outputs, spatial sound and a volume mixer with a slider for each app. While you drag the brightness slider the rest of the panel hides, so you see the screen. **Networks…** lists nearby Wi-Fi networks; click one to join (a password field appears if Windows doesn't already know it). **Devices…** lists paired Bluetooth devices; Windows only lets its own flyout connect a paired device, so **Connect…** opens that flyout. The small gear beside the battery opens FLOAT's settings.
+2. **Calendar**: The next five weeks, with a dot in the colour of each calendar that has something on that day, beside the list of what's on. Click a day with dots to go there; the days you are looking at light up. Click an event to open it, **Join** or its place to go there, or **Send a wish** on a birthday. The list also has what comes after those weeks when little is on.
+3. **Tray (inbox)**: Two sections. **Files** holds what you dropped on the notch: drag a tile out into any app, double-click to open it, hover for *Show in Explorer* and *Remove*. **Clipboard** holds recent copied text and images: click a card to copy it again.
+4. **Tasks (check)**: A to-do list. Type into *Add a task* and press Enter; with a time in it ("call mom at 6pm", "in 20 min", "tomorrow", "Friday at 11") FLOAT reminds you, and a click on the time takes the reminder off; click the circle to tick a task off; hover a task to delete it; **Clear done** removes finished tasks. Tasks are stored only on this PC.
+5. **Timer (stopwatch)**: The big readout is editable: click the minutes or seconds, type any duration, and press Enter (or the play button). Presets sit beneath it, and your last custom duration is remembered. Switch to **Stopwatch** with the control at the top.
+6. **Notifications (bell)**: Notification history, newest first. A dot on the bell means there are some. Press ✕ on a row to clear just that one, or **Clear all**.
+7. **Controls (sliders)**:
+   - **Wi-Fi, Bluetooth, Hotspot, Airplane**: the round icon switches one on or off. A click on the name of Wi-Fi or Bluetooth lists the networks nearby (a password field appears if Windows doesn't already know it) or your devices, to connect and disconnect them. Airplane mode turns every radio off, and afterwards back on the ones that were on.
+   - **Volume and Brightness**: drag or click anywhere on the bar. The volume's icon mutes; the speaker at its end opens the Sound page: **Output** for where sound plays and spatial sound, **Apps** for a volume for each app (its icon mutes it). While you drag the brightness the rest of the panel hides, so you see the screen.
+   - **More** opens the last row: **Record** (starts OBS's recording when OBS is open, else Snipping Tool, which asks for the area first), **Copy text**, **Night light**, **Dark mode**, **Stay awake** and **Project** (a second screen, as Win+P).
+   - Below, always: battery, CPU and RAM (click for Task Manager) and the network speed.
+   - The gear opens FLOAT's settings.
 
 ---
 
@@ -221,6 +227,18 @@ Besides music and notifications, the notch briefly shows:
 - **Files** being copied, moved, deleted or extracted in Explorer, 7-Zip or WinRAR, with percentage and time left. The last 50 stay as a history, on this PC only. "Last seen at 62%" means the progress window closed before FLOAT saw it finish: it was cancelled, or very quick.
 - **Downloads** starting and finishing, with **Open** and **Show in folder**.
 - **Added to Shelf** after you drop files on the notch.
+- **Screen recordings** made with Snipping Tool or OBS Studio: a red dot, the time and **Stop**, which presses the program's own button. With OBS in the tray its button can't be reached, so FLOAT presses the hotkey you gave Start or Stop Recording in OBS's settings. Once the file is there, **Play** and **Show in folder**; if Snipping Tool never finishes it, the island says so. FLOAT records nothing itself.
+- **Connections**: Wi-Fi joined or lost, the hotspot and the devices on it (with **Copy password**), airplane mode, staying awake.
+- **USB drives** when they arrive (free space, **Open**, **Eject**) and when they are safe to unplug.
+- **Caps Lock and the typing language** when they change.
+- **Screenshots** from Snipping Tool, ShareX, Greenshot or Lightshot: **Copy text**, **Keep** in the Tray, or drag the picture into an app. Needs Clipboard History.
+- **Reminders** for tasks with a time, with **Done** and **10 min**. One that came due while FLOAT was closed shows at the next start.
+- **Messages you put off** with **1 h** on their popup, or **In 1 hour** under Activity. Until then they are kept on this PC, also over a restart.
+- **Trains, flights and buses** from your calendar ("Train to Delhi (12310)", as Gmail adds them): the evening before a morning departure, on the day within six hours, and counting down for the last hour. FLOAT doesn't know about delays.
+- **Birthdays** three days ahead and on the morning itself, with **Send a wish**: WhatsApp opens with the words ready, and you pick the chat and press send.
+- **Your team's match**, if you follow one: the score while nothing else is going on, and a popup for a start, a wicket, a goal and the result.
+- **Your day in one line**, once after 9 in the evening. On Sundays it is your week.
+- **Claude's questions**, if you turned that on: **Allow** or **Deny** for a short command, **Review** for anything longer. "Answer in Claude" leaves it to Claude's own window, and so does waiting a minute.
 - **Claude, Antigravity and your own builds** when they start, while they run and when they are done.
 - **Catch-up**: what you missed while you were away (five minutes without touching the PC), it was locked, or a full-screen app hid the island. One line, with at most four things: agents, notifications, emails, downloads and file jobs. Click one to open it. It leaves out what you turned off: notifications and emails without **Preview banners**, files without **Downloads and file progress**.
 
@@ -243,7 +261,15 @@ All settings are stored in `localStorage` (`float_settings_v1`) and take effect 
 | **Notification Content** | `On` / `Off` | `On` | When `Off`, hides notification title/body for privacy. |
 | **Weather** | `On` / `Off`, city, °C/°F | `Off` | Shows current weather on Home. Sends your city name to open-meteo.com; without a city, a location service finds it from your IP address. |
 | **Calendar** | ICS link | empty | Paste your calendar's private ICS link to show your next event on Home. |
+| **Birthdays link** | Web app link | empty | Google leaves birthdays out of that link. **Copy script** and the steps under it give you a link that has them; the script is [google-birthdays.gs](google-birthdays.gs). |
 | **Open on Hover** | `On` / `Off` | `On` | Hovering the notch opens the panel. Off: click to open, hover only previews. |
+| **Island pet** | `Nobody`, `The crab`, `The floater` | `The crab` | Lives on the resting island, dances to music, sleeps from 11 PM to 6 AM and celebrates when a build passes. |
+| **Your day in one line** | `On` / `Off` | `On` | Tasks done, agent runs and music, counted on this PC for the last seven days. |
+| **Also tell me about** | Connections, USB drives, Caps Lock and typing language, Screenshots | `On` | Which of these the island mentions. |
+| **Hide while sharing my screen** | `On` / `Off` | `Off` | Keeps the island out of shared screens, recordings and screenshots. Needs Windows 10 version 2004 or newer. |
+| **Trains and flights** | `On` / `Off` | `On` | Departures from your calendar. |
+| **Live scores** | `Off`, `Cricket`, `Football`, and a team | `Off` | Asks ESPN's public scoreboard for the sport's matches. The team stays on this PC. The scoreboard is undocumented, so it can stop working. |
+| **Answer Claude from the island** | `On` / `Off` | `Off` | Adds a `PermissionRequest` hook to `.claude\settings.json`, with a copy of the file beside it (`settings.json.before-float`). Off takes it out again. |
 | **Show Seconds** | `On` / `Off` | `Off` | Seconds in the island's time and the clock on Home. |
 | **Christmas Snow** | `On` / `Off` | `On` | Soft snow and a few small trees, from December 15 until New Year. |
 | **New Year Fireworks** | `On` / `Off` | `On` | Fireworks on Home, fairy lights and a countdown, from December 31 to January 3. **Show now** previews it. |

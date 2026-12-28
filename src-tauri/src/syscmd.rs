@@ -58,6 +58,8 @@ pub async fn system_command(name: String) -> Result<(), String> {
         }
         // Through the shell: Task Manager asks for elevation, which only it can grant.
         "taskmanager" => run("cmd", &["/c", "start", "", "taskmgr"]),
+        // Windows' own "Project" flyout, as Win+P opens it.
+        "project" => run("DisplaySwitch.exe", &[]),
         "restart" => run("shutdown", &["/r", "/t", "0"]),
         "shutdown" => run("shutdown", &["/s", "/t", "0"]),
         "signout" => run("shutdown", &["/l"]),

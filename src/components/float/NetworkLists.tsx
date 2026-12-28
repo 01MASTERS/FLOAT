@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bluetooth,
-  Check,
   Gamepad2,
   Headphones,
   Keyboard,
@@ -36,6 +35,7 @@ import {
   WifiNetwork,
 } from "../../platform";
 import { AppIcon } from "./AppIcon";
+import { Bar } from "./Bar";
 import "./NetworkLists.css";
 
 const Header: React.FC<{ title: string; onBack: () => void; right?: React.ReactNode }> = ({ title, onBack, right }) => (
@@ -230,53 +230,47 @@ const BluetoothTypeIcon: React.FC<{ type?: string; connected: boolean }> = ({ ty
   }
 };
 
-const OutputIcon: React.FC<{ name: string; on: boolean }> = ({ name, on }) => {
-  const Icon = /head|earphone|airpod|buds|hands-free/i.test(name) ? Headphones : /hdmi|display|nvidia|monitor/i.test(name) ? Monitor : Speaker;
-  return <Icon size={14} strokeWidth={2.1} className={`nl-bt-icon ${on ? "on" : ""}`} />;
-};
+const outputIcon = (name: string) => (/head|earphone|airpod|buds|hands-free/i.test(name) ? Headphones : /hdmi|display|nvidia|monitor/i.test(name) ? Monitor : Speaker);
+
+/** Windows' "Speakers (Realtek Audio)" in two lines. */
+const outputName = (name: string) => /^(.+?) \((.+)\)$/.exec(name)?.slice(1) ?? [name];
 
 // The mixer is read again this often while it is on screen.
 const MIXER_EVERY_MS = 1500;
 
 /** One app's volume; its icon mutes it. */
-const MixerRow: React.FC<{ app: MixerApp; onChange: (change: { level?: number; muted?: boolean }) => void }> = ({ app, onChange }) => {
+const MixerBar: React.FC<{ app: MixerApp; onChange: (change: { level?: number; muted?: boolean }) => void }> = ({ app, onChange }) => {
   const percent = Math.round(app.level * 100);
-  const fill = app.muted ? 0 : percent;
   return (
-    <div className="mixer-row" title={app.name}>
-      <button
-        type="button"
-        className={`mixer-icon ${app.muted ? "muted" : ""}`}
-        onClick={(e) => {
-          e.stopPropagation();
-          onChange({ muted: !app.muted });
-        }}
-        data-no-drag="true"
-        aria-label={`${app.muted ? "Unmute" : "Mute"} ${app.name}`}
-      >
-        {app.id === "system" ? <Speaker size={16} strokeWidth={2} /> : <AppIcon appId={app.id} appName={app.name} size={20} />}
-        {app.muted && <VolumeX className="mixer-muted" size={11} strokeWidth={2.8} />}
-      </button>
-      <span className="mixer-name">{app.name}</span>
-      <input
-        className="cc-slider"
-        type="range"
-        min={0}
-        max={100}
-        value={percent}
-        onChange={(e) => onChange({ level: Number(e.target.value) / 100 })}
-        onClick={(e) => e.stopPropagation()}
-        data-no-drag="true"
-        aria-label={`${app.name} volume`}
-        style={{ "--cc-fill": `${fill}%` } as React.CSSProperties}
-      />
-      <span className="cc-value">{app.muted ? "Off" : percent}</span>
-    </div>
+    <Bar
+      className=""
+      label={app.name}
+      value={percent}
+      shown={app.muted ? "Muted" : undefined}
+      fill={app.muted ? 0 : percent}
+      onChange={(v) => onChange({ level: v / 100 })}
+      icon={
+        <button
+          type="button"
+          className={`mixer-icon ${app.muted ? "muted" : ""}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onChange({ muted: !app.muted });
+          }}
+          aria-label={`${app.muted ? "Unmute" : "Mute"} ${app.name}`}
+          title={app.muted ? "Unmute" : "Mute"}
+        >
+          {app.id === "system" ? <Speaker size={17} strokeWidth={2} /> : <AppIcon appId={app.id} appName={app.name} size={22} />}
+          {app.muted && <VolumeX className="mixer-muted" size={11} strokeWidth={2.8} />}
+        </button>
+      }
+    />
   );
 };
 
-/** The volume flyout of the system tray: where sound plays, spatial sound and each app's volume. */
+/** The volume flyout of the system tray, one thing at a time: where sound plays, or each app's volume. */
 export const SoundView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
+  const [tab, setTab] = useState<"output" | "apps">("output");
   const [outputs, setOutputs] = useState<AudioOutput[] | null>(null);
   const [spatial, setSpatial] = useState<SpatialFormat[]>([]);
   const [mixer, setMixer] = useState<MixerApp[] | null>(null);
@@ -317,73 +311,32 @@ export const SoundView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
         title="Sound"
         onBack={onBack}
         right={
-          <button
-            type="button"
-            className="nl-action"
-            onClick={(e) => {
-              e.stopPropagation();
-              openSettingsPage("sound");
-            }}
-            data-no-drag="true"
-          >
-            More volume settings
-          </button>
-        }
-      />
-      {error && <div className="nl-error" role="alert">{error}</div>}
-      <div className="sound-columns">
-        <div className="nl-list">
-          <span className="sound-heading">Output</span>
-          {outputs?.length === 0 && <div className="nl-empty">No sound devices found</div>}
-          <div role="radiogroup" aria-label="Output">
-            {outputs?.map((o) => (
+          <div className="segmented" role="tablist" aria-label="Sound">
+            {(["output", "apps"] as const).map((t) => (
               <button
-                key={o.id}
+                key={t}
                 type="button"
-                role="radio"
-                aria-checked={o.isDefault}
-                title={o.name}
-                className={`nl-row ${o.isDefault ? "connected" : ""}`}
+                role="tab"
+                aria-selected={tab === t}
+                className={tab === t ? "active" : ""}
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (!o.isDefault) attempt(setAudioOutput(o.id), setOutputs);
+                  setTab(t);
                 }}
                 data-no-drag="true"
               >
-                <OutputIcon name={o.name} on={o.isDefault} />
-                <span className="nl-name">{o.name}</span>
-                {o.isDefault && <Check className="nl-bt-icon on" size={14} strokeWidth={2.6} />}
+                {t === "output" ? "Output" : "Apps"}
               </button>
             ))}
           </div>
-          {spatial.length > 0 && (
-            <>
-              <span className="sound-heading">Spatial sound</span>
-              <div className="sound-formats" role="radiogroup" aria-label="Spatial sound">
-                {spatial.map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={f.isActive}
-                    className={`chip ${f.isActive ? "on" : ""}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (!f.isActive) attempt(setSpatialFormat(f.id), setSpatial);
-                    }}
-                    data-no-drag="true"
-                  >
-                    {f.name}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
-        <div className="nl-list">
-          <span className="sound-heading">Volume mixer</span>
+        }
+      />
+      {error && <div className="nl-error" role="alert">{error}</div>}
+      {tab === "apps" ? (
+        <div key="apps" className="nl-list sound-grid">
+          {mixer?.length === 0 && <div className="nl-empty">No app is playing sound</div>}
           {mixer?.map((app) => (
-            <MixerRow
+            <MixerBar
               key={app.id}
               app={app}
               onChange={(change) => {
@@ -394,7 +347,76 @@ export const SoundView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
             />
           ))}
         </div>
-      </div>
+      ) : (
+        <>
+          <div key="output" className="nl-list sound-grid" role="radiogroup" aria-label="Output">
+            {outputs?.length === 0 && <div className="nl-empty">No sound devices found</div>}
+            {outputs?.map((o) => {
+              const Icon = outputIcon(o.name);
+              const [label, maker] = outputName(o.name);
+              return (
+                <button
+                  key={o.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={o.isDefault}
+                  title={o.name}
+                  className={`cc-connection sound-output ${o.isDefault ? "on" : ""}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (!o.isDefault) attempt(setAudioOutput(o.id), setOutputs);
+                  }}
+                  data-no-drag="true"
+                >
+                  <span className="cc-badge">
+                    <Icon size={15} strokeWidth={2.1} />
+                  </span>
+                  <span className="cc-connection-text">
+                    <span className="cc-connection-label">{label}</span>
+                    {maker && <span className="cc-connection-caption">{maker}</span>}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="sound-foot">
+            {spatial.length > 0 && (
+              <>
+                <span>Spatial sound</span>
+                <div className="sound-formats" role="radiogroup" aria-label="Spatial sound">
+                  {spatial.map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={f.isActive}
+                      className={`chip ${f.isActive ? "on" : ""}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (!f.isActive) attempt(setSpatialFormat(f.id), setSpatial);
+                      }}
+                      data-no-drag="true"
+                    >
+                      {f.name}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+            <button
+              type="button"
+              className="nl-action muted"
+              onClick={(e) => {
+                e.stopPropagation();
+                openSettingsPage("sound");
+              }}
+              data-no-drag="true"
+            >
+              Sound settings
+            </button>
+          </div>
+        </>
+      )}
     </div>
   );
 };

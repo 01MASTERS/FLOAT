@@ -10,6 +10,7 @@ macro_rules! dlog {
 
 mod agents;
 mod appicon;
+mod asks;
 mod autostart;
 mod audioout;
 mod backdrop;
@@ -22,17 +23,23 @@ mod connectivity;
 mod datastore;
 mod diag;
 mod downloads;
+mod drives;
 mod explorer;
 mod fileops;
 mod hotkeys;
+mod keys;
 mod lyrics;
 mod media;
 mod memory;
 mod micmute;
+mod nightlight;
 mod notifications;
 mod origin;
 mod otp;
 mod paste;
+mod quick;
+mod recording;
+mod scores;
 mod search;
 mod settingswin;
 mod shelf;
@@ -78,6 +85,7 @@ pub fn run() {
             memory::set_low_memory,
             memory::memory_use,
             window::set_hide_in_fullscreen,
+            backdrop::set_hide_from_capture,
             window::set_auto_hide_trigger,
             window::reset_window_position,
             window::user_idle_ms,
@@ -145,6 +153,19 @@ pub fn run() {
             connectivity::get_connectivity,
             connectivity::set_radio,
             connectivity::open_settings_page,
+            recording::get_recording,
+            recording::start_recording,
+            recording::stop_recording,
+            quick::get_quick,
+            quick::set_quick,
+            quick::copy_hotspot_password,
+            drives::open_drive,
+            drives::eject_drive,
+            scores::get_score,
+            asks::get_claude_asks,
+            asks::answer_claude_ask,
+            asks::get_claude_hook,
+            asks::set_claude_hook,
             connectivity::wifi_networks,
             connectivity::wifi_connect,
             connectivity::bluetooth_devices,
@@ -154,6 +175,8 @@ pub fn run() {
             clipboard::get_clipboard_history,
             clipboard::copy_clipboard_entry,
             clipboard::copy_code,
+            clipboard::clipboard_image_text,
+            clipboard::clipboard_image_file,
             clipboard::remove_clipboard_entry,
             clipboard::clear_clipboard_history,
             clipboard::set_clipboard_history_enabled,
@@ -201,6 +224,7 @@ pub fn run() {
             fileops::init(app);
             bridge::init(app);
             agents::init(app);
+            recording::init(app);
             if let Err(e) = window::init(app) {
                 crate::elog!("Failed to init window: {}", e);
             }

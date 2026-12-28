@@ -10,7 +10,8 @@
 //! The web view draws the tint, highlights and content on top.
 //!
 //! Nothing is captured: DWM does the blur on the GPU, so it costs no CPU and
-//! FLOAT still appears normally in screenshots and screen sharing.
+//! FLOAT still appears normally in screenshots and screen sharing, unless you
+//! hide it from them (`set_hide_from_capture`).
 //!
 //! ## Scale Coordination Contract (0.85 Root Sizing)
 //!
@@ -68,6 +69,7 @@ static MAIN: AtomicIsize = AtomicIsize::new(0);
 static SHAPE: Mutex<Option<Shape>> = Mutex::new(None);
 /// False while the island itself is hidden (fullscreen app, tray toggle).
 static ISLAND_VISIBLE: AtomicBool = AtomicBool::new(true);
+static HIDE_FROM_CAPTURE: AtomicBool = AtomicBool::new(false);
 
 /// Posted to the backdrop window to re-apply SHAPE on its own thread, where
 /// the composition objects live.
@@ -283,6 +285,29 @@ pub fn glass_supported() -> bool {
     *SUPPORTED.get_or_init(|| crate::settingswin::windows_build() >= 22000)
 }
 
+/// False while a full-screen app hides the island, or you did.
+pub fn island_visible() -> bool {
+    ISLAND_VISIBLE.load(Ordering::Relaxed)
+}
+
+/// Keep the island out of screenshots, recordings and shared screens. You
+/// still see it. Its glass is a window of its own, so both are told.
+#[tauri::command]
+pub fn set_hide_from_capture(enabled: bool) {
+    HIDE_FROM_CAPTURE.store(enabled, Ordering::Relaxed);
+    apply_capture();
+}
+
+fn apply_capture() {
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE};
+    let affinity = if HIDE_FROM_CAPTURE.load(Ordering::Relaxed) { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+    for window in [&MAIN, &BACKDROP].map(|w| HWND(w.load(Ordering::Relaxed))).into_iter().filter(|w| w.0 != 0) {
+        if !unsafe { SetWindowDisplayAffinity(window, affinity) }.as_bool() {
+            crate::elog!("[WINDOW] couldn't change what screen sharing sees: {}", windows::core::Error::from_win32());
+        }
+    }
+}
+
 pub fn init(main_hwnd: isize) {
     MAIN.store(main_hwnd, Ordering::Relaxed);
     let _ = std::thread::Builder::new().name("backdrop".into()).spawn(|| unsafe {
@@ -334,6 +359,8 @@ pub fn init(main_hwnd: isize) {
             }
         }
         BACKDROP.store(hwnd.0, Ordering::Relaxed);
+        // Settings may have asked before the glass was there.
+        apply_capture();
         apply_on_thread(hwnd);
 
         let mut msg = MSG::default();

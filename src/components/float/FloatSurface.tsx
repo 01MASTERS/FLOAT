@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { ArrowDownCircle, Bell, Calendar, CircleCheck, CloudSun, House, Inbox, ListChecks, Search, SlidersHorizontal, Timer } from "lucide-react";
 import { MediaSession, MultiSessionState } from "../../platform/media";
-import { AntigravityTaskItem, ChromeDownloadItem, FileOp, getPasteHotkey, getSearchHotkey, MailStatus, NotificationItem, openSettingsWindow } from "../../platform";
+import { AntigravityTaskItem, ClaudeAsk, ChromeDownloadItem, FileOp, getPasteHotkey, getSearchHotkey, MailStatus, NotificationItem, openSettingsWindow, Recording } from "../../platform";
 import type { PastFileOp } from "../../services/fileHistory";
 import { HomeView } from "./HomeView";
 import { CalendarView } from "./CalendarView";
@@ -12,6 +12,7 @@ import { TimerView } from "./TimerView";
 import { WeatherView } from "./WeatherView";
 import { ActivityTab, FloatNotificationsView } from "./FloatNotificationsView";
 import { AgentsView } from "./AgentsView";
+import { AskView } from "./AskView";
 import { ControlsView } from "./ControlCenter";
 import { SearchView } from "./SearchView";
 import { PasteView } from "./PasteView";
@@ -37,6 +38,12 @@ interface FloatSurfaceProps {
   onDismissFileOp?: (id: string) => void;
   onClearFileHistory?: () => void;
   antigravityTasks?: AntigravityTaskItem[];
+  asks?: ClaudeAsk[];
+  recording?: Recording | null;
+  /** The Control Center needs room for more than its first two rows. */
+  onControlsOpen?: (open: boolean) => void;
+  onRecord?: () => void;
+  onSnoozeNotification?: (item: NotificationItem) => void;
   mail?: MailStatus | null;
   onClearMail?: () => void;
   onDismissMail?: (id: string) => void;
@@ -99,6 +106,11 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
   onDismissFileOp = () => {},
   onClearFileHistory = () => {},
   antigravityTasks = [],
+  asks = [],
+  recording = null,
+  onRecord = () => {},
+  onControlsOpen = () => {},
+  onSnoozeNotification,
   mail = null,
   onClearMail = () => {},
   onDismissMail = () => {},
@@ -236,6 +248,7 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
           <FloatNotificationsView
             notifications={notifications}
             onDismiss={onDismissNotification}
+            onSnooze={onSnoozeNotification}
             onClearAll={onClearAllNotifications}
             chromeDownloads={chromeDownloads}
             fileOps={fileOps}
@@ -255,6 +268,7 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
         );
       case "agents":
         return (
+          asks.length > 0 ? <AskView asks={asks} /> :
           <AgentsView
             tasks={antigravityTasks}
             onOpenStatus={() => {
@@ -267,6 +281,10 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
         return (
           <ControlsView
             onPeek={onPeek}
+            onCollapse={onCollapse}
+            recording={recording}
+            onRecord={onRecord}
+            onOpen={onControlsOpen}
             onOpenSettings={() => {
               // Settings is its own window; the island steps aside.
               openSettingsWindow();

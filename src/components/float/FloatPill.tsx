@@ -1,6 +1,6 @@
 import React from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Calendar } from "lucide-react";
+import { Calendar, Clock3 } from "lucide-react";
 import { MediaSession } from "../../platform/media";
 import { MediaWidgetPill } from "./MediaWidgetPill";
 import { OrbNotificationState } from "./FloatOrb";
@@ -10,7 +10,8 @@ import { openNotificationApp, removeNotification } from "../../platform";
 import { VolumeHud } from "./VolumeHud";
 import { IdleNotch } from "./IdleNotch";
 import type { Season } from "../../services/messages";
-import type { IdleClock } from "../../services/settings";
+import type { IdleClock, IslandPet } from "../../services/settings";
+import { wishUrl } from "../../services/birthdays";
 import { CalendarAlertActivity, MeetingActivity, StatusActivity, TimerActivity, UpdateActivity, VolumeActivity } from "../../activities/types";
 import { UpdatePill } from "./UpdatePill";
 import { MeetingPill } from "./Meeting";
@@ -40,6 +41,11 @@ interface FloatPillProps {
   status?: StatusActivity | null;
   /** What you missed: show one of them in the panel. */
   onOpenNews?: (where: CatchUpItem["where"]) => void;
+  /** A button on a card was pressed (its id). */
+  onCardDone?: (id: string) => void;
+  onStopRecording?: () => Promise<void>;
+  onSnoozeNotification?: () => void;
+  pet?: IslandPet;
   timer?: TimerActivity | null;
   meeting?: MeetingActivity | null;
   onDismissMeeting?: () => void;
@@ -70,6 +76,10 @@ export const FloatPill: React.FC<FloatPillProps> = ({
   volume = null,
   status = null,
   onOpenNews = () => {},
+  onCardDone = () => {},
+  onStopRecording = async () => {},
+  onSnoozeNotification,
+  pet = "off",
   timer = null,
   meeting = null,
   onDismissMeeting = () => {},
@@ -88,7 +98,7 @@ export const FloatPill: React.FC<FloatPillProps> = ({
     : volume
     ? "volume"
     : status
-    ? `status-${status.kind}`
+    ? `status-${status.kind === "card" ? status.id : status.kind}`
     : update
     ? "update"
     : meeting
@@ -127,7 +137,7 @@ export const FloatPill: React.FC<FloatPillProps> = ({
         ) : volume ? (
           <VolumeHud activity={volume} onChange={onVolumeChange} />
         ) : status ? (
-          <StatusHud activity={status} onOpenNews={onOpenNews} />
+          <StatusHud activity={status} onOpenNews={onOpenNews} onDone={onCardDone} onStopRecording={onStopRecording} />
         ) : update ? (
           <UpdatePill activity={update} onLater={onUpdateLater} onBusy={onUpdateBusy} />
         ) : meeting ? (
@@ -161,6 +171,21 @@ export const FloatPill: React.FC<FloatPillProps> = ({
                   : "Starting now"}
               </span>
             </div>
+            {calendarAlert.alertType === "birthday" && (
+              <button
+                type="button"
+                className="cal-alert-join-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openBrowserUrl(wishUrl(calendarAlert.event.title));
+                  onDismissAlert?.();
+                }}
+                data-no-drag="true"
+                title="Opens WhatsApp with a wish; you choose the chat and press send"
+              >
+                Send a wish
+              </button>
+            )}
             {calendarAlert.meetingLink && (
               <button
                 type="button"
@@ -232,6 +257,21 @@ export const FloatPill: React.FC<FloatPillProps> = ({
                 Reply
               </button>
             ) : null}
+            {onSnoozeNotification && (
+              <button
+                type="button"
+                className="status-hud-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSnoozeNotification();
+                }}
+                data-no-drag="true"
+                aria-label="Remind me in 1 hour"
+                title="Remind me in 1 hour"
+              >
+                <Clock3 size={12} strokeWidth={2.4} />1 h
+              </button>
+            )}
             {onDismissNotification && (
               <button
                 type="button"
@@ -251,9 +291,9 @@ export const FloatPill: React.FC<FloatPillProps> = ({
             )}
           </div>
         ) : media?.hasMedia ? (
-          <MediaWidgetPill media={media} sessionCount={sessionCount} isPreview={isPreview} />
+          <MediaWidgetPill media={media} sessionCount={sessionCount} isPreview={isPreview} pet={pet} />
         ) : (
-          <IdleNotch isPreview={isPreview} hasUnread={hasPresence} clock={idleClock} newVersion={newVersion} season={season} />
+          <IdleNotch isPreview={isPreview} hasUnread={hasPresence} clock={idleClock} newVersion={newVersion} season={season} pet={pet} />
         )}
           </motion.div>
         </AnimatePresence>

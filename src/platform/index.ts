@@ -12,6 +12,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import type { Match } from "../services/scores";
 
 /* ------------------------------------------------------------------ */
 /*  Window management                                                  */
@@ -615,6 +616,122 @@ export async function setRadio(kind: "wifi" | "bluetooth", on: boolean): Promise
   return await invoke<ConnectivityState>("set_radio", { kind, on });
 }
 
+/** The hotspot, airplane mode and the like (quick.rs). */
+export interface QuickState {
+  /** null when this PC can't share a connection, or has none to share. */
+  hotspot: { on: boolean; name: string; clients: number } | null;
+  airplane: boolean;
+  dark: boolean;
+  /** Night light; null when FLOAT can't tell. */
+  night: boolean | null;
+  awake: boolean;
+}
+export type QuickName = "hotspot" | "airplane" | "dark" | "night" | "awake";
+
+export async function getQuick(): Promise<QuickState | null> {
+  try {
+    return await invoke<QuickState>("get_quick");
+  } catch {
+    return null;
+  }
+}
+
+/** Rejects with a message if Windows refuses. */
+export const setQuick = (name: QuickName, on: boolean): Promise<QuickState> => invoke("set_quick", { name, on });
+
+export const subscribeToQuick = (callback: (state: QuickState) => void): Promise<UnlistenFn> =>
+  listen<QuickState>("quick-changed", (event) => callback(event.payload));
+
+/** For the phone that wants to join; no clipboard history keeps it. */
+export const copyHotspotPassword = (): Promise<void> => invoke("copy_hotspot_password");
+
+/** A screen recording made with Snipping Tool or OBS (recording.rs). */
+export interface Recording {
+  by: "snip" | "obs";
+  /** Unix ms; while paused it moves along, so the time stands still. */
+  since: number;
+  paused: boolean;
+}
+export interface RecordingFinished {
+  by: Recording["by"];
+  /** null when it is still open there, unsaved. */
+  path: string | null;
+  ms: number;
+  /** The program never finished the file. */
+  failed: boolean;
+}
+export async function getRecording(): Promise<Recording | null> {
+  try {
+    return await invoke<Recording | null>("get_recording");
+  } catch {
+    return null;
+  }
+}
+/** In OBS if it is open, else Snipping Tool, which asks for the area first. */
+export const startRecording = (): Promise<void> => invoke("start_recording");
+/** Presses the program's own Stop; rejects with what to do when that can't be reached. */
+export const stopRecording = (): Promise<void> => invoke("stop_recording");
+export const subscribeToRecording = (callback: (recording: Recording | null) => void): Promise<UnlistenFn> =>
+  listen<Recording | null>("recording-changed", (event) => callback(event.payload));
+export const subscribeToRecordingFinished = (callback: (video: RecordingFinished) => void): Promise<UnlistenFn> =>
+  listen<RecordingFinished>("recording-finished", (event) => callback(event.payload));
+
+/** A USB drive or memory card that arrived or left. */
+export interface DriveNews {
+  present: boolean;
+  letter: string;
+  name: string;
+  /** Bytes. */
+  free: number;
+  total: number;
+}
+export const subscribeToDrives = (callback: (news: DriveNews) => void): Promise<UnlistenFn> =>
+  listen<DriveNews>("drive-changed", (event) => callback(event.payload));
+export const openDrive = (letter: string): Promise<void> => invoke("open_drive", { letter });
+export const ejectDrive = (letter: string): Promise<void> => invoke("eject_drive", { letter });
+
+/** Caps Lock, or another typing language. */
+export type KeyNotice = { kind: "caps"; on: boolean } | { kind: "language"; name: string };
+export const subscribeToKeys = (callback: (notice: KeyNotice) => void): Promise<UnlistenFn> =>
+  listen<KeyNotice>("key-notice", (event) => callback(event.payload));
+
+/** Keep the island out of screenshots, recordings and shared screens. */
+export async function setHideFromCapture(enabled: boolean): Promise<void> {
+  try {
+    await invoke("set_hide_from_capture", { enabled });
+  } catch (e) {
+    console.error("setHideFromCapture failed:", e);
+  }
+}
+
+/** The match your team plays, or null; the team stays on this PC. */
+export const getScore = (sport: string, team: string): Promise<Match | null> => invoke("get_score", { sport, team });
+
+/** Claude Code asking whether it may (asks.rs). */
+export interface ClaudeAsk {
+  id: string;
+  /** "Bash", "Edit"... */
+  tool: string;
+  /** All of it: the command, or the file and its change. */
+  what: string;
+  /** Too long to show in full, so it can't be allowed here. */
+  cut: boolean;
+  folder: string;
+}
+export async function getClaudeAsks(): Promise<ClaudeAsk[]> {
+  try {
+    return (await invoke<ClaudeAsk[]>("get_claude_asks")) ?? [];
+  } catch {
+    return [];
+  }
+}
+export const subscribeToClaudeAsks = (callback: (asks: ClaudeAsk[]) => void): Promise<UnlistenFn> =>
+  listen<ClaudeAsk[]>("claude-asks-changed", (event) => callback(event.payload));
+/** `allow` null: you'll answer in Claude's own window. */
+export const answerClaudeAsk = (id: string, allow: boolean | null): Promise<void> => invoke("answer_claude_ask", { id, allow });
+export const getClaudeHook = (): Promise<boolean> => invoke("get_claude_hook");
+export const setClaudeHook = (on: boolean): Promise<boolean> => invoke("set_claude_hook", { on });
+
 export async function subscribeToConnectivity(
   callback: (state: ConnectivityState) => void
 ): Promise<UnlistenFn> {
@@ -747,7 +864,7 @@ export interface NearbyBluetoothDevice {
   name: string;
 }
 
-export type SystemCommand = "lock" | "sleep" | "restart" | "shutdown" | "signout" | "dark" | "light" | "recyclebin" | "mic" | "taskmanager";
+export type SystemCommand = "lock" | "sleep" | "restart" | "shutdown" | "signout" | "dark" | "light" | "recyclebin" | "mic" | "taskmanager" | "project";
 
 /** Run one of the fixed system commands search offers. */
 export async function runSystemCommand(name: SystemCommand): Promise<void> {
@@ -836,6 +953,8 @@ export async function getUserIdle(): Promise<number | null> {
 
 export type SettingsPage =
   | "network-wifi"
+  | "network-mobilehotspot"
+  | "nightlight"
   | "bluetooth"
   | "sound"
   | "batterysaver"
@@ -978,20 +1097,9 @@ export interface CalendarFeedPayload {
   color?: string | null;
 }
 
-export async function getCalendarEvents(
-  feedsOrUrl?: CalendarFeedPayload[] | string,
-  force?: boolean
-): Promise<CalendarEvent[]> {
-  try {
-    if (!feedsOrUrl) return [];
-    if (typeof feedsOrUrl === "string") {
-      return await invoke<CalendarEvent[]>("get_calendar_events", { url: feedsOrUrl, force });
-    }
-    return await invoke<CalendarEvent[]>("get_calendar_events", { feeds: feedsOrUrl, force });
-  } catch (e) {
-    console.error("Failed to get calendar events:", e);
-    return [];
-  }
+/** Rejects with a readable reason when no calendar could be read. */
+export function getCalendarEvents(feeds: CalendarFeedPayload[], force?: boolean): Promise<CalendarEvent[]> {
+  return invoke<CalendarEvent[]>("get_calendar_events", { feeds, force });
 }
 
 /** Open external links (e.g. Google Meet, Zoom, maps) safely in default browser. */
@@ -1037,6 +1145,23 @@ export interface ClipboardEntry {
   thumb?: string;
   width?: number;
   height?: number;
+}
+
+/** A screenshot tool just put a picture on the clipboard. */
+export const subscribeToScreenshots = (callback: (shot: ClipboardEntry) => void): Promise<UnlistenFn> =>
+  listen<ClipboardEntry>("screenshot-taken", (event) => callback(event.payload));
+/** Copy the text in a picture (on this PC); resolves to how many lines. */
+export const copyImageText = (id: number): Promise<number> => invoke("clipboard_image_text", { id });
+/** The picture as a PNG file. */
+export const clipboardImageFile = (id: number): Promise<string> => invoke("clipboard_image_file", { id });
+/** Drag that picture into another app. */
+export async function dragClipboardImage(id: number): Promise<void> {
+  try {
+    const path = await clipboardImageFile(id);
+    await startDrag({ item: [path], icon: path });
+  } catch (e) {
+    console.error("dragClipboardImage failed:", e);
+  }
 }
 
 export async function getClipboardHistory(): Promise<ClipboardEntry[]> {
