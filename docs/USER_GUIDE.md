@@ -98,7 +98,7 @@ By default (Idle Behavior **Island**) FLOAT stays as the notch. If you set Idle 
 ## 8. Waking / Returning from Orb
 
 - **Hover**: Move your mouse pointer over the Orb to smoothly expand it back to the Compact Pill.
-- **Single Click**: Opens floating Quick Actions (playback controls) or Notification Preview.
+- **Single Click**: Shows your newest notification again, or without one opens floating Quick Actions (playback controls).
 - **Double Click**: Manually toggles between Orb and Compact Pill mode.
 
 ---
@@ -140,8 +140,8 @@ FLOAT connects to the Windows `UserNotificationListener` API:
 ## 12. 3.5-Second Notification Preview Flow
 
 When a new Windows notification arrives:
-1. **Automatic Expansion**: FLOAT immediately expands into a notification preview banner (240 × 56 px).
-2. **Card Information**: Displays the app name (with glowing accent dot), bold title, and body preview.
+1. **Automatic Expansion**: FLOAT immediately opens into the popup (360 × 48 px), the same one for every app and every kind of alert, also from the Orb. Only FLOAT's own sentences, a greeting or Catch-up, make it wider.
+2. **Card Information**: Displays the app's icon, bold title, and body preview. Click it to open the app, or ✕ to clear it.
 3. **Exact 3.5-Second Dwell**: The preview remains visible on screen for **3.5 seconds**.
 4. **Smooth Restoration**: After 3.5 seconds, FLOAT automatically returns to the exact state it was in before the notification arrived:
    - If Spotify was playing in Pill mode → returns to the media player.

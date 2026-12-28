@@ -1,8 +1,6 @@
 import React from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { MediaSession } from "../../platform/media";
-import { CopyCode } from "./CopyCode";
-import { AppIcon } from "./AppIcon";
 import { AudioBars } from "./AudioBars";
 import { Work, WorkIcon } from "./SplitBubble";
 import "./FloatOrb.css";
@@ -27,16 +25,12 @@ interface FloatOrbProps {
   /** A download or task in progress; shown instead of the music. */
   work?: Work | null;
   notification?: OrbNotificationState | null;
-  isPreviewOpen?: boolean;
-  onClosePreview?: () => void;
-  onReplyNotification?: (id: number) => void;
   isQuickActionsOpen?: boolean;
   onCloseQuickActions?: () => void;
   onPrev?: () => void;
   onPlayPause?: () => void;
   onNext?: () => void;
   showPresence?: boolean;
-  showContent?: boolean;
 }
 
 export const FloatOrb: React.FC<FloatOrbProps> = ({
@@ -44,16 +38,12 @@ export const FloatOrb: React.FC<FloatOrbProps> = ({
   media,
   work,
   notification,
-  isPreviewOpen = false,
-  onClosePreview,
-  onReplyNotification,
   isQuickActionsOpen = false,
   onCloseQuickActions,
   onPrev,
   onPlayPause,
   onNext,
   showPresence = true,
-  showContent = true,
 }) => {
   const hasMedia = !!media?.hasMedia;
   const isPlaying = hasMedia && !!media?.isPlaying;
@@ -62,77 +52,10 @@ export const FloatOrb: React.FC<FloatOrbProps> = ({
 
   return (
     <div
-      className={`float-orb-container island-glass ${isPreviewOpen ? "preview-open" : ""} ${isQuickActionsOpen ? "quick-actions-open" : ""}`}
+      className={`float-orb-container island-glass ${isQuickActionsOpen ? "quick-actions-open" : ""}`}
       onClick={onClick}
     >
-      {isPreviewOpen ? (
-        <motion.div
-          key="orb-preview-content"
-          initial={{ opacity: 0, y: 4 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: 4 }}
-          transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-          className="orb-preview-content"
-        >
-          <div className="orb-preview-header">
-            <div className="orb-preview-app-row">
-              {showContent ? (
-                <AppIcon appId={notification?.appId} appName={notification?.appName} iconUrl={notification?.iconUrl} size={14} />
-              ) : (
-                <span className="orb-preview-dot" />
-              )}
-              <span className="orb-preview-app-name">
-                {showContent ? (notification?.appName || "Notification") : "Notification"}
-              </span>
-            </div>
-            {notification?.code && <CopyCode key={notification.notificationId} code={notification.code} hidden={!showContent} className="orb-preview-copy" />}
-            {showContent && notification?.canReply && typeof notification.notificationId === "number" && (
-              <button
-                type="button"
-                className="orb-preview-copy"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onReplyNotification?.(notification.notificationId!);
-                }}
-                data-no-drag="true"
-              >
-                Reply
-              </button>
-            )}
-            {onClosePreview && (
-              <button
-                type="button"
-                className="orb-preview-close"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onClosePreview();
-                }}
-                aria-label="Close notification preview"
-                data-no-drag="true"
-              >
-                ✕
-              </button>
-            )}
-          </div>
-          <div className="orb-preview-body-container">
-            {showContent ? (
-              <>
-                {notification?.title && (
-                  <div className="orb-preview-title">{notification.title}</div>
-                )}
-                {notification?.body && (
-                  <div className="orb-preview-body">{notification.body}</div>
-                )}
-              </>
-            ) : (
-              <>
-                <div className="orb-preview-title">New notification</div>
-                <div className="orb-preview-body">Content hidden by privacy preference</div>
-              </>
-            )}
-          </div>
-        </motion.div>
-      ) : isQuickActionsOpen ? (
+      {isQuickActionsOpen ? (
         <motion.div
           key="orb-quick-actions"
           initial={{ opacity: 0, scale: 0.95 }}

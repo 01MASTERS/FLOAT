@@ -170,7 +170,7 @@ export const StatusHud: React.FC<{ activity: StatusActivity; onOpenNews: (where:
       return (
         <div className="status-hud">
           {activity.appId ? (
-            <AppIcon appId={activity.appId} appName={activity.appName} size={22} />
+            <AppIcon appId={activity.appId} appName={activity.appName} size={28} />
           ) : (
             <Phone className="status-hud-icon call" fill="currentColor" strokeWidth={0} />
           )}
@@ -323,7 +323,7 @@ const GmailHud: React.FC<{ activity: GmailActivity }> = ({ activity }) => (
     data-no-drag="true"
     title={`Open email: ${activity.subject}`}
   >
-    <GmailIcon size={22} />
+    <GmailIcon size={28} />
     <div className="status-hud-text-col status-hud-grow">
       <span className="status-hud-label status-hud-file">{activity.subject}</span>
       <span className="status-hud-sublabel">{activity.from}</span>

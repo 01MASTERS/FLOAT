@@ -72,7 +72,7 @@ import { MediaSession, MultiSessionState, SessionPositionPayload } from "../../p
 import { mediaTimeline } from "./mediaTimeline";
 import { loadSettings, saveSettings, subscribeToSettings, FloatSettings } from "../../services/settings";
 import { useActivities } from "../../activities/useActivities";
-import { Activity, ActivityPriority, isStatusActivity } from "../../activities/types";
+import { Activity, ActivityKind, ActivityPriority, isStatusActivity } from "../../activities/types";
 import { useCalendarStore, extractMeetingLink, isToday } from "../../services/calendar";
 import { timer, useTimerState } from "../../activities/timerStore";
 import { useNextEvent } from "./Widgets";
@@ -104,8 +104,9 @@ const NOTCH_IDLE_HEIGHT = 32;
 const ACTIVITY_HEIGHT = 36;
 const PREVIEW_HEIGHT = 50;
 const PREVIEW_EXTRA_WIDTH = 30;
-const NOTIFICATION_HEIGHT = 62;
-const NOTIFICATION_MIN_WIDTH = 340;
+// Whatever pops up, whichever app it is from, is the same capsule.
+const POPUP_WIDTH = 360;
+const POPUP_HEIGHT = 48;
 const DROP_WIDTH = 360;
 const DROP_HEIGHT = 86;
 const BUBBLE_SIZE = 38;
@@ -132,6 +133,19 @@ const SURFACE_WIDTH = 580;
 const noticeOf = ({ id, appId, appName, iconUrl, title, body, launchArgs, canReply, code }: NotificationItem, isNew: boolean): OrbNotificationState => ({
   hasNotification: true, isNew, notificationId: id, appId, appName, iconUrl, title, body, launchArgs, canReply, code,
 });
+/** What goes on for a while has the pill to itself, and what answers your own
+ *  keys is a small gauge. Everything else pops up. */
+const NOT_POPUPS: ReadonlySet<ActivityKind> = new Set(["media", "timer", "meeting", "volume", "brightness", "mic"]);
+const isPopup = (a: Activity) => !NOT_POPUPS.has(a.kind);
+
+/** The one width, unless a sentence of FLOAT's own needs more: an icon and some room, then its words. */
+const popupWidth = (a: Activity): number =>
+  a.kind === "greeting"
+    ? Math.min(480, Math.max(POPUP_WIDTH, a.text.length * 7.4 + 76))
+    : a.kind === "catchUp"
+    ? Math.min(640, Math.max(POPUP_WIDTH, a.items.reduce((sum, item) => sum + item.text.length * 7.1 + 42, a.more ? 68 : 44)))
+    : POPUP_WIDTH;
+
 const MAIL_CLEARED_KEY = "float_mail_cleared_at_v1";
 
 const MAIL_HIDDEN_KEY = "float_mail_hidden_v1";
@@ -159,8 +173,6 @@ function hideClearedMail(mail: MailStatus | null, clearedAt: number, hidden: str
 const SURFACE_HEIGHT = 244;
 // Agents: room for a whole checklist at a glance.
 const SURFACE_TALL_HEIGHT = 336;
-const NOTIF_PREVIEW_WIDTH = 240;
-const NOTIF_PREVIEW_HEIGHT = 56;
 const QUICK_ACTIONS_WIDTH = 176;
 const QUICK_ACTIONS_HEIGHT = 48;
 
@@ -280,7 +292,6 @@ const FloatShell: React.FC = () => {
   const taskAskedAtRef = useRef<Map<string, number | null>>(new Map());
   const caughtUpAtRef = useRef(0);
   const downloadsPausedAt = useRef<Map<string, number>>(new Map());
-  const [notificationPreviewOpen, setNotificationPreviewOpen] = useState(false);
   const [quickActionsOpen, setQuickActionsOpen] = useState(false);
   const [settings, setSettings] = useState<FloatSettings>(() => loadSettings());
   const [pillWidth, setPillWidth] = useState<number>(() => loadSettings().pillLength);
@@ -647,7 +658,6 @@ const FloatShell: React.FC = () => {
     clearClickTimer();
     clearIdleToOrbTimer();
     lastClickTimeRef.current = 0;
-    setNotificationPreviewOpen(false);
     setQuickActionsOpen(false);
     if (nextMode !== "expanded" || reason !== "hover-open") {
       openedByHoverRef.current = false;
@@ -702,7 +712,6 @@ const FloatShell: React.FC = () => {
       setNotifications(remaining);
     }
     dismissKind("notification");
-    setNotificationPreviewOpen(false);
   }, [dismissKind, notificationState, notifications]);
 
   const handleDismissNotificationItem = useCallback((id: number) => {
@@ -712,7 +721,6 @@ const FloatShell: React.FC = () => {
     setNotifications(remaining);
     if (remaining.length === 0) {
       dismissKind("notification");
-      setNotificationPreviewOpen(false);
       setNotificationState({ hasNotification: false, isNew: false });
     } else {
       setNotificationState(noticeOf(remaining[0], false));
@@ -728,7 +736,6 @@ const FloatShell: React.FC = () => {
       isNew: false,
     });
     dismissKind("notification");
-    setNotificationPreviewOpen(false);
   }, [dismissKind]);
 
   /** Reply on the banner: the panel opens with that notification's box ready. */
@@ -870,6 +877,14 @@ const FloatShell: React.FC = () => {
     }
   }, [clearClickTimer, clearIdleToOrbTimer, transitionTo, requestTab, dismissKind, notificationState]);
 
+  const popUpNotification = useCallback((notice: OrbNotificationState) => {
+    show(
+      { ...notice, kind: "notification", id: `notification:${notice.notificationId ?? Date.now()}`, priority: ActivityPriority.notification },
+      // A moment longer when there is something to press.
+      notice.canReply || notice.code ? NOTIFICATION_REPLY_DWELL_MS : NOTIFICATION_DWELL_MS
+    );
+  }, [show]);
+
   const handleOrbClick = useCallback(() => {
     if (isDraggingRef.current) return;
     clearIdleToOrbTimer();
@@ -880,7 +895,6 @@ const FloatShell: React.FC = () => {
       // Second tap on Orb -> toggle to Compact Pill
       clearClickTimer();
       lastClickTimeRef.current = 0;
-      setNotificationPreviewOpen(false);
       setQuickActionsOpen(false);
       const currentSettings = loadSettings();
       if (currentSettings.rememberedRestingMode !== "compact") {
@@ -888,21 +902,10 @@ const FloatShell: React.FC = () => {
       }
       transitionTo("compact", "orb-double-tap");
     } else {
-      // First tap on Orb -> record timestamp & evaluate preview / quick actions toggle
+      // First tap on Orb -> record timestamp & show the notification, or toggle quick actions
       lastClickTimeRef.current = now;
       clearClickTimer();
-      if (notificationPreviewOpen) {
-        clickTimerRef.current = setTimeout(() => {
-          clickTimerRef.current = null;
-          lastClickTimeRef.current = 0;
-          if (!isDraggingRef.current) {
-            setNotificationPreviewOpen(false);
-            if (settings.idleBehavior === "alwaysPill") {
-              transitionTo("compact", "preview-close");
-            }
-          }
-        }, DOUBLE_TAP_WINDOW_MS);
-      } else if (quickActionsOpen) {
+      if (quickActionsOpen) {
         clickTimerRef.current = setTimeout(() => {
           clickTimerRef.current = null;
           lastClickTimeRef.current = 0;
@@ -922,11 +925,11 @@ const FloatShell: React.FC = () => {
           clickTimerRef.current = null;
           lastClickTimeRef.current = 0;
           if (!isDraggingRef.current) {
-            setNotificationPreviewOpen(true);
+            popUpNotification(notificationState);
           }
         }, DOUBLE_TAP_WINDOW_MS);
       } else {
-        // Single tap on Orb without active notification preview -> open Quick Actions
+        // Single tap on Orb without a notification -> open Quick Actions
         clickTimerRef.current = setTimeout(() => {
           clickTimerRef.current = null;
           lastClickTimeRef.current = 0;
@@ -938,9 +941,9 @@ const FloatShell: React.FC = () => {
     }
   }, [
     clearClickTimer,
-    notificationPreviewOpen,
     quickActionsOpen,
-    notificationState?.hasNotification,
+    notificationState,
+    popUpNotification,
     settings.notificationPresence,
     settings.notificationPreview,
     settings.idleBehavior,
@@ -964,16 +967,13 @@ const FloatShell: React.FC = () => {
         if (settings.idleBehavior === "alwaysPill") {
           transitionTo("compact", "escape-quick-actions");
         }
-      } else if (notificationPreviewOpen) {
-        setNotificationPreviewOpen(false);
-        if (settings.idleBehavior === "alwaysPill") {
-          transitionTo("compact", "escape-notification-preview");
-        }
+      } else if (primaryRef.current?.kind === "notification") {
+        dismissKind("notification");
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [quickActionsOpen, notificationPreviewOpen, settings.idleBehavior, transitionTo, collapse]);
+  }, [quickActionsOpen, settings.idleBehavior, transitionTo, collapse, dismissKind]);
 
   // Clicking anywhere outside the island (the window losing focus) collapses it
   useEffect(() => {
@@ -1067,9 +1067,8 @@ const FloatShell: React.FC = () => {
 
   // The orb is too small for an alert, so it opens into the pill for it (and
   // for the start of a download or task); the idle timer turns it back.
-  // Notifications have the orb's own preview.
   const orbWaker =
-    primary && primary.kind !== "notification" &&
+    primary &&
     (primary.priority >= ActivityPriority.calendarAlert || primary.kind === "chromeDownload" || primary.kind === "antigravityTask" || primary.kind === "fileOp")
       ? primary.id
       : null;
@@ -1169,7 +1168,6 @@ const FloatShell: React.FC = () => {
         callNotificationRef.current = null;
         dismissKind("call");
       }
-      setNotificationPreviewOpen(false);
       setNotificationState({ hasNotification: false, isNew: false });
     } else {
       setNotificationState((prev) => noticeOf(items[0], prev?.isNew ?? false));
@@ -1258,31 +1256,7 @@ const FloatShell: React.FC = () => {
         } else if (payload.isNew && cfg.notificationPresence) {
           if (cfg.notificationPreview) {
             popupIdRef.current = payload.item?.id ?? null;
-            const openedPreview = visualModeRef.current === "orb";
-            if (openedPreview) {
-              setNotificationPreviewOpen(true);
-            }
-            show(
-              {
-                kind: "notification",
-                id: `notification:${payload.item?.id ?? Date.now()}`,
-                notificationId: payload.item?.id,
-                priority: ActivityPriority.notification,
-                appId: payload.item?.appId,
-                appName: payload.appName,
-                iconUrl: payload.item?.iconUrl || payload.iconUrl,
-                title: payload.title,
-                body: payload.body,
-                launchArgs: payload.item?.launchArgs,
-                canReply: payload.item?.canReply,
-                code: payload.item?.code,
-              },
-              // A moment longer when there is something to press.
-              payload.item?.canReply || payload.item?.code ? NOTIFICATION_REPLY_DWELL_MS : NOTIFICATION_DWELL_MS,
-              () => {
-                if (openedPreview) setNotificationPreviewOpen(false);
-              }
-            );
+            popUpNotification(payload.item ? noticeOf(payload.item, true) : { hasNotification: true, isNew: true });
           }
 
           if (notificationTimerRef.current) {
@@ -1307,7 +1281,6 @@ const FloatShell: React.FC = () => {
           callNotificationRef.current = null;
           dismissKind("call");
         }
-        setNotificationPreviewOpen(false);
         setNotificationState({
           hasNotification: false,
           isNew: false,
@@ -1332,7 +1305,7 @@ const FloatShell: React.FC = () => {
       }
       unlisten?.();
     };
-  }, [show, dismissKind, syncNotificationSnapshot]);
+  }, [show, popUpNotification, dismissKind, syncNotificationSnapshot]);
 
   // Listen to user settings changes (e.g. pill length, orb size, notifications, idle behavior)
   useEffect(() => {
@@ -1457,7 +1430,7 @@ const FloatShell: React.FC = () => {
       clearIdleToOrbTimer();
       if (settingsRef.current.autoHidePill) setAutoHidePeek(true);
       if (isDraggingRef.current || mode === "expanded") return;
-      if (mode === "orb" && !notificationPreviewOpen) {
+      if (mode === "orb") {
         transitionTo("compact", "orb-hover");
       }
       if (settingsRef.current.openOnHover) {
@@ -1599,7 +1572,6 @@ const FloatShell: React.FC = () => {
 
   // --- Geometry & hit regions -------------------------------------------
   const isOrb = visualMode === "orb" && !showDrop;
-  const orbOpen = isOrb && (notificationPreviewOpen || quickActionsOpen);
   const isPreview = visualMode === "compactPreview";
 
   const tallSurface = surfaceTab === "agents" && antigravityTasks.some((t) => t.steps.length > 3 || (t.log?.length ?? 0) > 3);
@@ -1611,30 +1583,11 @@ const FloatShell: React.FC = () => {
   } else if (showDrop) {
     [islandWidth, islandHeight, bottomRadius] = [DROP_WIDTH, DROP_HEIGHT, 26];
   } else if (isOrb) {
-    islandWidth = notificationPreviewOpen ? NOTIF_PREVIEW_WIDTH : quickActionsOpen ? QUICK_ACTIONS_WIDTH : orbSize;
-    islandHeight = notificationPreviewOpen ? NOTIF_PREVIEW_HEIGHT : quickActionsOpen ? QUICK_ACTIONS_HEIGHT : orbSize;
-    bottomRadius = orbOpen ? 24 : Math.round(orbSize / 2);
-  } else if (primary?.kind === "notification") {
-    [islandWidth, islandHeight, bottomRadius] = [Math.max(pillWidth, NOTIFICATION_MIN_WIDTH), NOTIFICATION_HEIGHT, 24];
-  } else if (primary?.kind === "calendarAlert") {
-    const alertWidth = primary.alertType === "birthday" ? 280 : (primary.meetingLink ? 360 : 300);
-    [islandWidth, islandHeight, bottomRadius] = [Math.max(pillWidth, alertWidth), 46, 20];
-  } else if (primary?.kind === "battery") {
-    [islandWidth, islandHeight, bottomRadius] = [Math.max(pillWidth, 275), 42, 21];
-  } else if (primary?.kind === "bluetooth") {
-    [islandWidth, islandHeight, bottomRadius] = [Math.max(pillWidth, 290), 42, 21];
-  } else if (primary?.kind === "chromeDownload" || primary?.kind === "download" || primary?.kind === "downloadStarted" || primary?.kind === "fileOp" || primary?.kind === "antigravityTask") {
-    // An agent's row has its timer as well.
-    [islandWidth, islandHeight, bottomRadius] = [Math.max(pillWidth, primary.kind === "antigravityTask" ? 370 : 320), 44, 22];
-  } else if (primary?.kind === "greeting") {
-    // As long as it is, so a name never cuts it short.
-    [islandWidth, islandHeight, bottomRadius] = [Math.min(480, Math.max(pillWidth, primary.text.length * 7.4 + 76)), ACTIVITY_HEIGHT, 15];
-  } else if (primary?.kind === "catchUp") {
-    // Its words, and an icon and some room for each.
-    const wide = primary.items.reduce((sum, item) => sum + item.text.length * 7.1 + 42, primary.more ? 68 : 44);
-    [islandWidth, islandHeight, bottomRadius] = [Math.min(640, Math.max(pillWidth, wide)), 40, 20];
-  } else if (primary?.kind === "gmail") {
-    [islandWidth, islandHeight, bottomRadius] = [Math.max(pillWidth, 330), 46, 23];
+    islandWidth = quickActionsOpen ? QUICK_ACTIONS_WIDTH : orbSize;
+    islandHeight = quickActionsOpen ? QUICK_ACTIONS_HEIGHT : orbSize;
+    bottomRadius = quickActionsOpen ? 24 : Math.round(orbSize / 2);
+  } else if (primary && isPopup(primary)) {
+    [islandWidth, islandHeight, bottomRadius] = [popupWidth(primary), POPUP_HEIGHT, POPUP_HEIGHT / 2];
   } else if (primary) {
     // The LIVE and source-count badges mustn't squeeze the title out.
     const badges = primary.kind === "media" ? (activeMedia?.isLive ? 52 : 0) + (allSessions.filter((x) => x.hasMedia).length > 1 ? 32 : 0) : 0;
@@ -2399,14 +2352,6 @@ const FloatShell: React.FC = () => {
             work={primary?.kind === "chromeDownload" || primary?.kind === "antigravityTask" || primary?.kind === "fileOp" ? primary : null}
             onClick={handleOrbClick}
             notification={effectiveNotificationState}
-            isPreviewOpen={notificationPreviewOpen}
-            onReplyNotification={handleReplyNotification}
-            onClosePreview={() => {
-              setNotificationPreviewOpen(false);
-              if (settings.idleBehavior === "alwaysPill") {
-                transitionTo("compact", "preview-close");
-              }
-            }}
             isQuickActionsOpen={quickActionsOpen}
             onCloseQuickActions={() => {
               setQuickActionsOpen(false);
@@ -2418,7 +2363,6 @@ const FloatShell: React.FC = () => {
             onPlayPause={handleQuickPlayPause}
             onNext={handleQuickNext}
             showPresence={settings.notificationPresence}
-            showContent={settings.notificationContent}
           />
         ) : (
           <FloatPill

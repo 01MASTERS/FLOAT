@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.5.1
+
+- **One popup, one size.** Whatever pops up, whether from WhatsApp, Gmail, an agent, a download or the battery, is the same black capsule. From the orb, a Windows notification used to open a small grey card of its own. A click on it now opens its app there too; ✕ clears it.
+
 ## 3.5.0
 
 - **Media that means it.** A YouTube video that plays because the pointer is over it no longer counts, not even with its sound on, and nor do Netflix's and Twitch's own previews. Leaving a video, closing the tab or closing the browser takes it off the island at once; a web video left paused goes after 10 minutes. An ad no longer shows up as a second source.
