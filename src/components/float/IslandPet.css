@@ -4,29 +4,6 @@
   flex-shrink: 0;
 }
 
-.island-pet-z {
-  position: absolute;
-  top: -5px;
-  right: -5px;
-  font-size: 9px;
-  font-weight: 700;
-  line-height: 1;
-  color: var(--float-text-secondary);
-  animation: pet-z 3s ease-in-out 3;
-}
-
-@keyframes pet-z {
-  50% {
-    opacity: 0.2;
-    transform: translate(2px, -3px);
-  }
-}
-
-/* Beside the unread dot, the clock or the tree, whichever there are. */
-.idle-clock + .island-pet {
-  margin-left: auto;
-}
-
 .island-pet.party i {
   position: absolute;
   top: 45%;

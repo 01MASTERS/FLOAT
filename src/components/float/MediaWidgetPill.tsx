@@ -186,7 +186,7 @@ export const MediaWidgetPill: React.FC<Props> = ({ media, sessionCount = 1, isPr
         )}
 
         {/* It dances along, where the badges leave room. */}
-        {!isLive && sessionCount === 1 && <IslandPet pet={pet} mood={playing ? "dance" : "idle"} />}
+        {playing && !isLive && sessionCount === 1 && <IslandPet pet={pet} mood="dance" />}
 
         <AudioBars className="equalizer-bars" barClass="bar" count={5} playing={playing} />
 

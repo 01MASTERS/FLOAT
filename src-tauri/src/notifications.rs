@@ -37,6 +37,9 @@ pub struct NotificationItem {
     /// It came with a reply box, as WhatsApp's do.
     #[serde(rename = "canReply", default)]
     pub can_reply: bool,
+    /// From a chat site without a reply box: the reply is copied and the chat opened.
+    #[serde(rename = "copyReply", default)]
+    pub copy_reply: bool,
     /// The one-time code in it, to copy.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
@@ -112,13 +115,14 @@ fn extract_launch_attribute(xml: &str) -> Option<String> {
 }
 
 /// The reply box of a notification: what to tell the app, and the box's name.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ToastReply {
     arguments: String,
     input: String,
 }
 
 /// `<input id="box" type="text"/>` and the `<action hint-inputId="box" arguments="..."/>` beside it.
+/// Chrome, Edge and Brave don't link the two: there it is the first button that isn't in the menu.
 fn extract_reply(xml: &str) -> Option<ToastReply> {
     let attr = |tag: &str, name: &str| {
         let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
@@ -127,8 +131,44 @@ fn extract_reply(xml: &str) -> Option<ToastReply> {
     };
     let tags = || xml.split('<').map(|t| t.split('>').next().unwrap_or(t));
     let input = tags().find(|t| t.starts_with("input ") && attr(t, "type").as_deref() == Some("text")).and_then(|t| attr(t, "id"))?;
-    let action = tags().find(|t| t.starts_with("action ") && attr(t, "hint-inputId").as_ref() == Some(&input))?;
+    let mut actions = tags().filter(|t| t.starts_with("action "));
+    let action = if input == "userResponse" {
+        actions.find(|t| attr(t, "hint-inputId").as_ref() == Some(&input) || attr(t, "placement").is_none())?
+    } else {
+        actions.find(|t| attr(t, "hint-inputId").as_ref() == Some(&input))?
+    };
     Some(ToastReply { arguments: attr(action, "arguments")?, input })
+}
+
+/// Sites where a notification is a message to you.
+const CHAT_SITES: [&str; 13] = [
+    "whatsapp.com", "instagram.com", "messenger.com", "facebook.com", "x.com", "twitter.com", "telegram.org",
+    "discord.com", "slack.com", "linkedin.com", "snapchat.com", "reddit.com", "chat.google.com",
+];
+
+/// Whether a browser's notification is from one: its launch data holds the
+/// site, "0|0|Default|0|https://www.instagram.com/|p#...".
+fn from_chat_site(launch: &str) -> bool {
+    launch
+        .split('|')
+        .find_map(|part| part.strip_prefix("https://"))
+        .map(|url| url.split(['/', ':']).next().unwrap_or(url))
+        .is_some_and(|host| CHAT_SITES.iter().any(|site| host == *site || host.ends_with(&format!(".{site}"))))
+}
+
+/// How to answer the notifications seen so far, and as which app. A second
+/// message from the same chat takes the first one away, and with it what
+/// Windows kept, while you may still be writing to the first.
+static REPLIES: Mutex<Vec<(u32, String, String, ToastReply)>> = Mutex::new(Vec::new());
+
+fn remember_reply(id: u32, app_id: &str, app_name: &str, reply: ToastReply) {
+    if let Ok(mut known) = REPLIES.lock() {
+        known.retain(|k| k.0 != id);
+        known.push((id, app_id.into(), app_name.into(), reply));
+        if known.len() > 200 {
+            known.remove(0);
+        }
+    }
 }
 
 fn urlencoding_decode(s: &str) -> String {
@@ -345,6 +385,7 @@ fn passing_item(id: u32, at: i64, xml: &str, sender: &str, name: Option<String>)
         icon_url: None,
         launch_args: None,
         can_reply: false,
+        copy_reply: false,
         code: crate::otp::find(&lines.join("\n")),
     })
 }
@@ -466,23 +507,16 @@ fn resolve_toast_activator_clsid(app_id: &str, app_name: Option<&str>) -> Option
         return Some(windows::core::GUID::from_u128(0xbebd6a5e_1b14_4a57_a195_c772d28b6d15));
     }
 
-    // 2. If it's a packaged app (PackageFamilyName!AppId)
-    if let Some(pkg_family) = clean.split('!').next() {
-        if !pkg_family.is_empty() && clean.contains('!') {
-            if let Ok(entries) = std::fs::read_dir("C:\\Program Files\\WindowsApps") {
-                for entry in entries.flatten() {
-                    let file_name = entry.file_name().to_string_lossy().to_string();
-                    if file_name.starts_with(pkg_family) {
-                        let manifest_path = entry.path().join("AppxManifest.xml");
-                        if manifest_path.exists() {
-                            if let Ok(manifest_content) = std::fs::read_to_string(&manifest_path) {
-                                if let Some(guid) = extract_clsid_from_manifest(&manifest_content) {
-                                    return Some(guid);
-                                }
-                            }
-                        }
-                    }
-                }
+    // 2. A Store app names it in its manifest. Windows says where that is; the
+    // folder of all Store apps can't be listed.
+    if clean.contains('!') {
+        let folder = windows::ApplicationModel::AppInfo::GetFromAppUserModelId(&windows::core::HSTRING::from(clean))
+            .and_then(|info| info.Package())
+            .and_then(|package| package.InstalledPath());
+        if let Ok(folder) = folder {
+            let manifest = std::path::Path::new(&folder.to_string()).join("AppxManifest.xml");
+            if let Some(guid) = std::fs::read_to_string(manifest).ok().and_then(|xml| extract_clsid_from_manifest(&xml)) {
+                return Some(guid);
             }
         }
     }
@@ -882,6 +916,14 @@ fn extract_item(n: &windows::UI::Notifications::UserNotification) -> Option<Noti
     let launch_args = toast_meta.launch_args;
     let icon_url = toast_meta.icon_url;
     let logo_file_path = toast_meta.logo_file_path.as_deref();
+    // Only when the app can be reached: some (Phone Link) take replies from Windows alone.
+    let sender = raw_app_id.as_deref().unwrap_or_default();
+    let reply = toast_meta.reply.filter(|_| resolve_toast_activator_clsid(sender, Some(&raw_app_name)).is_some());
+    let can_reply = reply.is_some();
+    if let Some(reply) = reply {
+        remember_reply(id, sender, &raw_app_name, reply);
+    }
+    let copy_reply = !can_reply && launch_args.as_deref().is_some_and(from_chat_site);
 
     let (app_id, app_name) = disambiguate_app_sender(
         raw_app_id.as_deref(),
@@ -917,7 +959,8 @@ fn extract_item(n: &windows::UI::Notifications::UserNotification) -> Option<Noti
         app_id,
         icon_url,
         launch_args,
-        can_reply: toast_meta.reply.is_some(),
+        can_reply: can_reply || copy_reply,
+        copy_reply,
         // From every line: mail apps put the message itself in the third.
         code: crate::otp::find(&lines.join("\n")),
     })
@@ -1278,6 +1321,7 @@ fn activate_toast(app_id: &str, app_name: Option<&str>, arguments: &str, reply: 
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         CoCreateInstance::<_, INotificationActivationCallback>(&clsid, None, CLSCTX_LOCAL_SERVER)
             .and_then(|callback| callback.Activate(PCWSTR(app_id.as_ptr()), PCWSTR(arguments.as_ptr()), &inputs))
+            .map_err(|e| crate::elog!("[NOTIFICATIONS] {app_id} didn't take it: {e}"))
             .is_ok()
     }
 }
@@ -1292,9 +1336,12 @@ pub async fn reply_to_notification(id: u32, app_id: String, app_name: Option<Str
     }
     tauri::async_runtime::spawn_blocking(move || {
         let name = app_name.as_deref().unwrap_or("the app");
-        // Read again now: a chat answered elsewhere takes its notification with it.
-        let reply = get_toast_metadata_from_db(id).reply.ok_or("This notification is gone. Open the chat to reply.")?;
-        if activate_toast(app_id.trim(), app_name.as_deref(), &reply.arguments, Some((&reply.input, &text))) {
+        let known = REPLIES.lock().ok().and_then(|k| k.iter().find(|k| k.0 == id).cloned());
+        let (sender, sender_name, reply) = known
+            .or_else(|| Some((id, app_id.trim().to_string(), name.to_string(), get_toast_metadata_from_db(id).reply?)))
+            .map(|(_, sender, sender_name, reply)| (sender, sender_name, reply))
+            .ok_or("This notification is gone. Open the chat to reply.")?;
+        if activate_toast(&sender, Some(&sender_name), &reply.arguments, Some((&reply.input, &text))) {
             Ok(())
         } else {
             Err(format!("Couldn't reach {name}. Your reply was not sent."))
@@ -1497,6 +1544,28 @@ mod tests {
         // Buttons only (a snooze list is an input too), or a box nothing sends.
         assert_eq!(extract_reply(r#"<actions><input id="s" type="selection"/><action content="Snooze" hint-inputId="s" arguments="z"/></actions>"#), None);
         assert_eq!(extract_reply(r#"<actions><input id="b" type="text"/><action content="Mute" arguments="m"/></actions>"#), None);
+    }
+
+    #[test]
+    fn finds_a_browsers_reply_box() {
+        let xml = r#"<toast launch="0|0|Default|0|https://chat.example/|p#1"><actions><input id="userResponse" type="text" placeHolderContent="Reply"/><action content="Settings" placement="contextMenu" activationType="foreground" arguments="2|0|x"/><action content="Send" activationType="foreground" arguments="1|0|0|Default|0|https://chat.example/|p#1"/></actions></toast>"#;
+        assert_eq!(extract_reply(xml), Some(ToastReply { arguments: "1|0|0|Default|0|https://chat.example/|p#1".into(), input: "userResponse".into() }));
+    }
+
+    #[test]
+    fn knows_chat_sites() {
+        assert!(from_chat_site("0|0|Default|0|https://www.instagram.com/|p#https://www.instagram.com/#1"));
+        assert!(from_chat_site("0|1|Profile 1|0|https://web.whatsapp.com/|n"));
+        assert!(!from_chat_site("0|0|Default|0|https://news.example/|https://instagram.com/"), "a site that merely mentions one");
+        assert!(!from_chat_site("0|0|Default|0|https://notx.com/|n") && !from_chat_site("action=Click&key=1"));
+    }
+
+    #[test]
+    #[ignore = "reads what is installed here"]
+    fn reaches_store_apps_and_browsers() {
+        for (id, name) in [("5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App", "WhatsApp"), ("Chrome", "Google Chrome"), ("MSEdge", "Microsoft Edge"), ("Microsoft.OutlookForWindows_8wekyb3d8bbwe!Microsoft.OutlookforWindows", "Outlook"), ("Claude_pzs8sxrjxfjjc!Claude", "Claude"), ("Microsoft.YourPhone_8wekyb3d8bbwe!App", "Phone Link")] {
+            println!("{name}: {:?}", resolve_toast_activator_clsid(id, Some(name)));
+        }
     }
 
     #[test]

@@ -293,7 +293,7 @@ export const FloatPill: React.FC<FloatPillProps> = ({
         ) : media?.hasMedia ? (
           <MediaWidgetPill media={media} sessionCount={sessionCount} isPreview={isPreview} pet={pet} />
         ) : (
-          <IdleNotch isPreview={isPreview} hasUnread={hasPresence} clock={idleClock} newVersion={newVersion} season={season} pet={pet} />
+          <IdleNotch isPreview={isPreview} hasUnread={hasPresence} clock={idleClock} newVersion={newVersion} season={season} />
         )}
           </motion.div>
         </AnimatePresence>

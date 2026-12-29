@@ -188,7 +188,7 @@
   padding: 6px 9px;
   border-radius: 9px;
   background: rgba(255, 255, 255, 0.05);
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 1.32;
   color: var(--text-1);
 }
@@ -258,13 +258,13 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 9.5px;
+  font-size: 10px;
   color: var(--text-3);
   white-space: nowrap;
 }
 
 .wx-metric-val {
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--text-1);
@@ -299,7 +299,7 @@
 }
 
 .wx-hour-time {
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 500;
   color: var(--text-2);
   white-space: nowrap;
@@ -311,14 +311,14 @@
 }
 
 .wx-hour-temp {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--text-1);
 }
 
 .wx-hour-rain {
-  font-size: 9px;
+  font-size: 9.5px;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   color: transparent;
@@ -341,7 +341,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 1.1;
 }
 
@@ -360,7 +360,7 @@
 
 .wx-day-rain {
   width: 22px;
-  font-size: 9.5px;
+  font-size: 10px;
   font-variant-numeric: tabular-nums;
   color: #64b5ff;
   text-align: right;
@@ -370,7 +370,7 @@
 .wx-day-low,
 .wx-day-high {
   width: 24px;
-  font-size: 11px;
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }

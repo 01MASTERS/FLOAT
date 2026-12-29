@@ -52,6 +52,12 @@ function urgent(s: Situation): string[] {
   return out;
 }
 
+/** Gone in the evening or the night, back in the morning: only that was sleep. */
+function overnight(now: Date, awayMs: number): boolean {
+  const left = new Date(now.getTime() - awayMs).getHours();
+  return awayMs >= 4 * HOUR && awayMs < 16 * HOUR && now.getHours() >= 5 && now.getHours() < 10 && (left >= 19 || left < 5);
+}
+
 /** What fits this very moment. */
 function fitting(s: Situation): string[] {
   const out: string[] = [];
@@ -64,7 +70,7 @@ function fitting(s: Situation): string[] {
     if (days >= 14) out.push("Look who's back{}!", `${days} days! I kept the lights on`);
     else if (days >= 3) out.push(`${days} days{}! I missed you`, "There you are{}. Long time no see");
     else if (s.awayMs < 3 * MIN) out.push("Back already{}?", "That was a quick one");
-    else if (s.awayMs >= 5 * HOUR && hour >= 5 && hour < 11) out.push("Slept well{}?", "New day, clean slate{}", "Up and at it{}!");
+    else if (overnight(s.now, s.awayMs)) out.push("Slept well{}?", "New day, clean slate{}", "Up and at it{}!");
     else if (s.awayMs >= 30 * MIN && hour >= 12 && hour < 15) out.push("How was lunch{}?", "Refuelled{}? Let's go");
     else if (s.awayMs >= HOUR) out.push("Welcome back{}!", "Good break{}?", "Right where you left it{}");
   }

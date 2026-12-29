@@ -263,7 +263,8 @@ All settings are stored in `localStorage` (`float_settings_v1`) and take effect 
 | **Calendar** | ICS link | empty | Paste your calendar's private ICS link to show your next event on Home. |
 | **Birthdays link** | Web app link | empty | Google leaves birthdays out of that link. **Copy script** and the steps under it give you a link that has them; the script is [google-birthdays.gs](google-birthdays.gs). |
 | **Open on Hover** | `On` / `Off` | `On` | Hovering the notch opens the panel. Off: click to open, hover only previews. |
-| **Island pet** | `Nobody`, `The crab`, `The floater` | `The crab` | Lives on the resting island, dances to music, sleeps from 11 PM to 6 AM and celebrates when a build passes. |
+| **Island pet** | `Nobody`, `The crab`, `The floater` | `The crab` | Dances to your music and celebrates when a build passes; the resting island stays empty. |
+| **Hide the island** | `Never`, `At once`, `After 1 second`, `After 3 seconds`, `After 5 seconds` | `Never` | When nothing needs you, the island leaves the screen. Popups still come; touch the top edge to bring it back. |
 | **Your day in one line** | `On` / `Off` | `On` | Tasks done, agent runs and music, counted on this PC for the last seven days. |
 | **Also tell me about** | Connections, USB drives, Caps Lock and typing language, Screenshots | `On` | Which of these the island mentions. |
 | **Hide while sharing my screen** | `On` / `Off` | `Off` | Keeps the island out of shared screens, recordings and screenshots. Needs Windows 10 version 2004 or newer. |

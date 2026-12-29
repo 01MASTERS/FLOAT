@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   ConnectivityState,
@@ -187,22 +187,6 @@ export const ControlsView: React.FC<{
     };
   }, []);
 
-  const endPeek = useRef<(() => void) | null>(null);
-  const startPeek = () => {
-    endPeek.current?.();
-    // On the window: the drag usually ends off the slider.
-    const ends = ["pointerup", "pointercancel", "blur"];
-    const end = () => {
-      ends.forEach((type) => window.removeEventListener(type, end));
-      endPeek.current = null;
-      onPeek(false);
-    };
-    ends.forEach((type) => window.addEventListener(type, end));
-    endPeek.current = end;
-    onPeek(true);
-  };
-  useEffect(() => () => endPeek.current?.(), []);
-
   const tall = more || list !== null;
   useEffect(() => {
     onOpen(tall);
@@ -287,7 +271,7 @@ export const ControlsView: React.FC<{
               className="cc-brightness"
               label="Brightness"
               value={brightness}
-              onPointerDown={startPeek}
+              onDrag={onPeek}
               onChange={(v) => {
                 setBrightnessState(v);
                 setBrightness(v);
@@ -304,7 +288,7 @@ export const ControlsView: React.FC<{
 
       <AnimatePresence initial={false}>
         {more && (
-          <motion.div className="cc-tiles" initial={{ height: 0, opacity: 0 }} animate={{ height: 48, opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={ROW_SPRING}>
+          <motion.div className="cc-tiles" initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10, transition: { duration: 0.12 } }} transition={ROW_SPRING}>
             <Tile
               label={recording ? <RecordingTime recording={recording} /> : "Record"}
               Icon={recording ? StopRecord : Record}
@@ -342,8 +326,6 @@ export const ControlsView: React.FC<{
         )}
       </AnimatePresence>
 
-      {error && <span className="cc-error" role="alert">{error}</span>}
-
       <div className="cc-foot">
         {power && (
           <span className={`cc-power ${power.charging ? "charging" : ""}`} title={power.charging ? "Charging" : "On battery"}>
@@ -351,7 +333,7 @@ export const ControlsView: React.FC<{
             {power.percent}%
           </span>
         )}
-        <StatsStrip />
+        {error ? <span className="cc-error" role="alert" title={error}>{error}</span> : <StatsStrip />}
         <button
           type="button"
           className="cc-more"

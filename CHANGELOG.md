@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.6.1
+
+- **Replies that arrive.** A second message in the same chat no longer takes away the box you are writing in. Reply shows for messages from Chrome, Edge and Brave whose site takes replies; for Instagram, WhatsApp Web and other chat sites that don't, FLOAT copies what you write and opens the chat. Where an app only answers to Windows itself, there is no Reply button that fails.
+- **Hide the island.** At once, or after 1, 3 or 5 seconds without anything to show. Touch the top edge of the screen to bring it back (Settings › Island).
+- **Alive to the touch.** Buttons give and spring back, the mark behind a tab or a choice slides over, and what you switch on gives a little jump. Files and Clipboard, Tasks and Notes, Output and Apps make room for each other the same way, and the timer lifts off when it starts and settles when it ends.
+- **Easier to read.** Slightly larger type, drawn for its size, and clearer greys.
+- **Wi-Fi without location.** Windows hides the networks nearby while location is off; FLOAT then lists the ones it knows, and connects to them.
+- **The pet has a reason.** It comes out for music and a build that passes, no longer just sits there.
+- **Setup shows the folder** of the browser extension once it is copied.
+- **Fixed:** "Slept well?" is only for a night away. The brightness bar matches the volume, the notes have FLOAT's own scrollbar, and the empty task list is no longer cut off. The Control Center opens its last row without a shake, a click on the brightness bar no longer makes the panel flicker (only a drag clears the view), and a double-click on a task puts the cursor at its end.
+
 ## 3.6.0
 
 - **Answer Claude from the island.** When Claude Code asks whether it may run a command or change a file, the island shows it with Allow and Deny. Anything longer than a line opens in the Agents tab first, so you read before you allow. Off until you turn it on in Settings › Live Status; it adds one entry to Claude Code's own settings and takes it out again.

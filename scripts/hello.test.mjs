@@ -30,6 +30,9 @@ test("reads the room", () => {
   says({ awayMs: 5 * 86_400_000 }, /5 days, Ada! I missed you/);
   says({ awayMs: 60_000 }, /Back already/);
   says({ awayMs: 9 * 3_600_000, now: at("08:00") }, /Slept well/);
+  // Only a night away was sleep: not a morning out, nor an afternoon back at the desk.
+  for (const s of [{ awayMs: 6 * 3_600_000, now: at("15:00") }, { awayMs: 5 * 3_600_000, now: at("14:00") }, { awayMs: 4 * 3_600_000, now: at("09:30") }])
+    lines({ awayMs: s.awayMs, now: s.now }).forEach((l) => assert.doesNotMatch(l, /Slept|clean slate|Up and at it/));
   says({ awayMs: 45 * 60_000, now: at("13:00") }, /lunch/);
   says({ openTasks: 0 }, /All tasks done/);
   says({ openTasks: 12 }, /12 tasks, Ada\. Pick one/);

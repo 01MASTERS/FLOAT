@@ -1693,13 +1693,24 @@ const FloatShell: React.FC = () => {
 
   // Auto-hide tucks the pill away unless something asks for attention. Music,
   // timers and running tasks go on for a long time and don't count.
-  const isAutoHidden =
+  const wantsHidden =
     settings.autoHidePill &&
     !isExpanded &&
     !autoHidePeek &&
     !showDrop &&
     (primary?.priority ?? 0) < ActivityPriority.calendarAlert &&
     !isDraggingRef.current;
+  const [lingering, setLingering] = useState(false);
+  useEffect(() => {
+    if (!wantsHidden) {
+      // It stays that long after whatever kept it out.
+      setLingering(settings.autoHideSeconds > 0);
+      return;
+    }
+    const id = setTimeout(() => setLingering(false), settings.autoHideSeconds * 1000);
+    return () => clearTimeout(id);
+  }, [wantsHidden, settings.autoHideSeconds]);
+  const isAutoHidden = wantsHidden && !lingering;
   const isAutoHiddenRef = useRef(isAutoHidden);
   isAutoHiddenRef.current = isAutoHidden;
   const visualY = isAutoHidden ? -(islandHeight + 24) : islandTop;
@@ -1781,6 +1792,12 @@ const FloatShell: React.FC = () => {
     f.scale = read("scale", f.scale);
     drawFrame();
   };
+
+  // Growing or shrinking while open it must not bounce: what is in it would shake.
+  const wasExpandedRef = useRef(isExpanded);
+  useEffect(() => {
+    wasExpandedRef.current = isExpanded;
+  }, [isExpanded]);
 
   // First paint, and whenever the corner style flips without a morph.
   useLayoutEffect(drawFrame, [drawFrame, isCapsule]);
@@ -2342,7 +2359,7 @@ const FloatShell: React.FC = () => {
         "--island-ear": ear,
         scale: pressed && !isExpanded ? PRESS_SCALE[settings.animationIntensity] : 1,
       }}
-      transition={{ ...MORPH_SPRINGS[settings.animationIntensity], scale: PRESS_SPRING, opacity: { duration: 0.2 } }}
+      transition={{ ...MORPH_SPRINGS[isExpanded && wasExpandedRef.current ? "subtle" : settings.animationIntensity], scale: PRESS_SPRING, opacity: { duration: 0.2 } }}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}

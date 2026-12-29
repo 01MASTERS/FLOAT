@@ -4,6 +4,7 @@ import { BellRing, Check, CheckCircle2, X } from "lucide-react";
 import { parseWhen, whenText } from "../../services/when";
 import { Task, taskList, useTasks } from "../../activities/tasksStore";
 import { NotesView } from "./NotesView";
+import { Swap } from "./Swap";
 import "./TasksView.css";
 
 export type TasksMode = "tasks" | "notes";
@@ -56,7 +57,8 @@ export const TasksView: React.FC<{ mode?: TasksMode; noteId?: string | null }> =
     setTimeout(() => {
       if (editInputRef.current) {
         editInputRef.current.focus();
-        editInputRef.current.select();
+        // Ready to add to it, not to write over it.
+        editInputRef.current.setSelectionRange(task.title.length, task.title.length);
       }
     }, 0);
   };
@@ -132,6 +134,7 @@ export const TasksView: React.FC<{ mode?: TasksMode; noteId?: string | null }> =
         )}
       </div>
 
+      <Swap at={mode === "tasks" ? 0 : 1}>
       {mode === "notes" ? (
         <NotesView focusNoteId={noteId} />
       ) : (
@@ -165,11 +168,9 @@ export const TasksView: React.FC<{ mode?: TasksMode; noteId?: string | null }> =
 
           {tasks.length === 0 ? (
             <div className="view-empty tasks-empty">
-              <div className="tasks-empty-icon">
-                <CheckCircle2 size={24} strokeWidth={1.8} />
-              </div>
-              <div className="tasks-empty-title">No tasks yet</div>
-              <div className="tasks-empty-desc">Type above to keep a thought for later.</div>
+              <CheckCircle2 size={22} strokeWidth={1.8} />
+              <span className="tasks-empty-title">No tasks yet</span>
+              <span>Type above to keep a thought for later</span>
             </div>
           ) : (
             <div className="task-list scroll-area">
@@ -288,6 +289,7 @@ export const TasksView: React.FC<{ mode?: TasksMode; noteId?: string | null }> =
           )}
         </>
       )}
+      </Swap>
     </div>
   );
 };

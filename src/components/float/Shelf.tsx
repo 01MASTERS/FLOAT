@@ -153,13 +153,12 @@ export const TrayIcon: React.FC<{ className?: string }> = ({ className = "" }) =
   <Inbox className={className} strokeWidth={2} />
 );
 
-export const ShelfView: React.FC<{ header?: React.ReactNode }> = ({ header }) => {
+/** Its first line leaves room for the tray's switch. */
+export const ShelfView: React.FC = () => {
   const list = useShelf();
   return (
     <div className="view shelf-view">
-      <div className="view-header">
-        {header ?? <span className="view-title">Files</span>}
-        <span className="view-hint" />
+      <div className="view-header tray-line">
         {list.length > 0 && (
           <button
             type="button"

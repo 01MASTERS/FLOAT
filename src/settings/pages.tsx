@@ -252,8 +252,13 @@ const IslandPage: React.FC = () => {
             onChange={(idleBehavior) => update({ idleBehavior })}
           />
         </Row>
-        <Row id="autohide" label="Auto-hide pill" desc="Hide off-screen when idle; hover the top-center edge to reveal it">
-          <Switch label="Auto-hide pill" on={s.autoHidePill} onChange={(autoHidePill) => update({ autoHidePill })} />
+        <Row id="autohide" label="Hide the island" desc="When nothing needs you. Touch the top edge of the screen to bring it back">
+          <Popup
+            label="Hide the island"
+            value={s.autoHidePill ? `${s.autoHideSeconds}` : "never"}
+            options={[["never", "Never"], ["0", "At once"], ["1", "After 1 second"], ["3", "After 3 seconds"], ["5", "After 5 seconds"]] as const}
+            onChange={(v) => update(v === "never" ? { autoHidePill: false } : { autoHidePill: true, autoHideSeconds: Number(v) as 0 | 1 | 3 | 5 })}
+          />
         </Row>
         <Row id="clock" label="Show the time" desc="On the left of the island when nothing is happening">
           <Popup
@@ -355,7 +360,7 @@ const AppearancePage: React.FC = () => {
           </button>
           <Switch label="Your day in one line" on={s.dayRecap} onChange={(dayRecap) => update({ dayRecap })} />
         </Row>
-        <Row id="pet" label="Island pet" desc="Lives on the resting island, dances to your music, sleeps late at night and celebrates when a build passes">
+        <Row id="pet" label="Island pet" desc="Comes out when something goes on: dances to your music and celebrates when a build passes">
           {s.islandPet !== "off" && <AgentPet agent={s.islandPet} mood="idle" height={20} />}
           <Popup label="Island pet" value={s.islandPet} options={[["off", "Nobody"], ["claude", "The crab"], ["antigravity", "The floater"]] as const} onChange={(islandPet) => update({ islandPet })} />
         </Row>
@@ -1337,7 +1342,7 @@ export const SECTIONS: Section[][] = [
     { id: "general", title: "General", blurb: "Your name, startup, your data and backups.", Icon: Settings2, tile: ["#9a9aa1", "#6e6e75"], Page: GeneralPage, rows: [["name", "Your name", "user hello greeting call me"], ["autostart", "Open at login", "startup boot launch"], ["fullscreen", "Hide in full screen", "games"], ["downloads", "Downloads and file progress", "nearby share copy move extract zip"], ["export", "Back up everything", "export backup save data"], ["import", "Restore from a backup", "import restore"], ["backups", "Daily backups", "backup folder"], ["reset", "Reset all settings", "defaults"]] },
     { id: "setup", title: "Setup Guide", blurb: "Permissions, the browser extension and your AI agents.", Icon: Compass, tile: ["#30d158", "#1f9d45"], Page: SetupGuidePage, rows: [["setup-win-notifs", "Windows permissions"], ["setup-ext-files", "Get the Chrome extension", "companion install download"], ["setup-ext-status", "Chrome extension link", "connected"], ["setup-gmail-status", "Gmail", "unread mail"], ["setup-agy-status", "Antigravity tasks", "ai agent"], ["setup-claude-status", "Claude Code tasks", "ai agent"], ["setup-build-cmd", "Your own builds", "script progress"], ["setup-cal", "Calendar setup"], ["setup-wx", "Weather setup"]] },
     { id: "status", title: "Live Status", blurb: "What each live feature is doing right now.", Icon: Activity, tile: ["#ff9f0a", "#ff6b00"], Page: LiveStatusPage, rows: [["try-agents", "Try agents and builds", "sample demo test mock preview"], ["try-files", "Try downloads and files", "sample demo test mock preview zip copy move"], ["claude-asks", "Answer Claude from the island", "permission allow deny approve hook"], ["live-claude", "Claude Code status", "ai agent running build"], ["live-agy", "Antigravity status", "ai agent running build"], ["live-builds", "Your own builds status"], ["live-ext", "Extension status", "chrome linked"], ["live-media", "Media tabs"], ["live-downloads", "Downloads status"], ["live-mail", "Gmail status"], ["live-notifs", "Notifications status"]] },
-    { id: "island", title: "Island", blurb: "Its shape, size and motion.", Icon: IslandGlyph, tile: ["#3a3a3c", "#000000"], Page: IslandPage, rows: [["shape", "Shape", "notch pill"], ["idle", "When idle", "orb"], ["autohide", "Auto-hide pill", "hide top center reveal always visible"], ["clock", "Show the time", "clock date"], ["seconds", "Show seconds", "clock time"], ["width", "Activity width", "size"], ["orb", "Orb size"], ["media-scope", "Which media to show", "youtube shorts reels instagram video live stream music spotify player"], ["animation", "Animation", "spring motion"]] },
+    { id: "island", title: "Island", blurb: "Its shape, size and motion.", Icon: IslandGlyph, tile: ["#3a3a3c", "#000000"], Page: IslandPage, rows: [["shape", "Shape", "notch pill"], ["idle", "When idle", "orb"], ["autohide", "Hide the island", "auto-hide pill notch disappear instant seconds top center reveal always visible"], ["clock", "Show the time", "clock date"], ["seconds", "Show seconds", "clock time"], ["width", "Activity width", "size"], ["orb", "Orb size"], ["media-scope", "Which media to show", "youtube shorts reels instagram video live stream music spotify player"], ["animation", "Animation", "spring motion"]] },
     { id: "appearance", title: "Appearance", blurb: "Black, glass, music waves and a bit of fun.", Icon: Palette, tile: ["#5e9bff", "#2a5cff"], Page: AppearancePage, rows: [["style", "Style", "glass black auto"], ["tint", "Glass tint", "transparency"], ["waves", "Music waves", "visualizer glow"], ["christmas", "Christmas snow", "holiday tree winter festive theme"], ["newyear", "New Year fireworks", "holiday party 2027 countdown festive theme"], ["messages", "Friendly messages", "hello greeting startup fun frequency how often reminders"], ["day-recap", "Your day in one line", "recap summary week sunday evening"], ["pet", "Island pet", "crab animal dance sleep fun"]] },
   ],
   [

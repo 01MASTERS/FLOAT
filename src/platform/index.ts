@@ -834,6 +834,8 @@ export interface WifiNetwork {
   signal: number;
   secured: boolean;
   connected: boolean;
+  /** With location off Windows only tells which networks it knows, not which are near. */
+  saved?: boolean;
 }
 
 /** Nearby networks. Rejects with a message if Windows blocks Wi-Fi access. */
@@ -955,6 +957,7 @@ export type SettingsPage =
   | "network-wifi"
   | "network-mobilehotspot"
   | "nightlight"
+  | "privacy-location"
   | "bluetooth"
   | "sound"
   | "batterysaver"
@@ -1371,6 +1374,8 @@ export interface NotificationItem {
   launchArgs?: string;
   /** It came with a reply box, as WhatsApp's do. */
   canReply?: boolean;
+  /** From a chat site without a reply box: the reply is copied and the chat opened. */
+  copyReply?: boolean;
   /** The one-time code in it. */
   code?: string;
 }

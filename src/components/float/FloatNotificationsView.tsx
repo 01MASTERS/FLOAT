@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { ArrowDownToLine, Clock3, FolderOpen, Pause, Play, Reply, Share2, X } from "lucide-react";
 import {
@@ -137,10 +137,16 @@ const NotificationRow: React.FC<Placed & { item: NotificationItem; exit: RowExit
     if (!text.trim() || state !== "idle") return;
     setState("sending");
     setError(null);
-    replyToNotification(item, text)
+    const sent = item.copyReply
+      ? navigator.clipboard.writeText(text.trim()).then(() => openNotificationApp(item.appId, item.appName, item.launchArgs))
+      : replyToNotification(item, text);
+    sent
       .then(() => {
         setState("sent");
-        setTimeout(onDismiss, SENT_MS);
+        setTimeout(() => {
+          onReply(false);
+          onDismiss();
+        }, SENT_MS);
       })
       .catch((e) => {
         // What you typed stays, to try again.
@@ -229,12 +235,12 @@ const NotificationRow: React.FC<Placed & { item: NotificationItem; exit: RowExit
               }}
               disabled={state !== "idle"}
               maxLength={2000}
-              placeholder={`Reply to ${item.title || item.appName}`}
+              placeholder={item.copyReply ? "Write here, then paste it in the chat (Ctrl+V)" : `Reply to ${item.title || item.appName}`}
               aria-label={`Reply to ${item.title || item.appName}`}
               data-no-drag="true"
             />
             <button type="submit" disabled={!text.trim() || state !== "idle"} data-no-drag="true">
-              {state === "sending" ? "Sending…" : state === "sent" ? "Sent" : "Send"}
+              {item.copyReply ? (state === "sent" ? "Copied" : "Copy and open") : state === "sending" ? "Sending…" : state === "sent" ? "Sent" : "Send"}
             </button>
           </form>
         )}
@@ -318,7 +324,11 @@ export const FloatNotificationsView: React.FC<FloatNotificationsViewProps> = ({
 
   const shows = (which: ActivityTab) => single || tab === which;
   const mails = shows("gmail") && mail?.signedIn ? mail.messages : [];
-  const notifs = shows("notifs") ? notifications : [];
+  // A newer message from the same chat takes the old one away; not while you answer it.
+  const answering = useRef<NotificationItem | null>(null);
+  answering.current = replying === null ? null : notifications.find((n) => n.id === replying) ?? answering.current;
+  const kept = answering.current && !notifications.includes(answering.current) ? [answering.current] : [];
+  const notifs = shows("notifs") ? [...kept, ...notifications] : [];
   const downloads = shows("files") ? chromeDownloads : [];
   const jobs = shows("files") ? fileOps : [];
   const past = shows("files") ? fileHistory : [];

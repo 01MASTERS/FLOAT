@@ -53,10 +53,14 @@ const Item: React.FC<{ n?: number; title: string; text: string; action?: string;
 const BrowserStep: React.FC = () => {
   const [copied, setCopied] = useState<"address" | "folder" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [folder, setFolder] = useState<string | null>(null);
   const copy = (what: "address" | "folder", text: Promise<string>) => {
     setError(null);
     text
-      .then((t) => navigator.clipboard.writeText(t))
+      .then((t) => {
+        if (what === "folder") setFolder(t);
+        return navigator.clipboard.writeText(t);
+      })
       .then(() => setCopied(what))
       .catch((e) => setError(String(e)));
   };
@@ -73,7 +77,7 @@ const BrowserStep: React.FC = () => {
       <Item
         n={2}
         title="Choose Load unpacked and paste the folder"
-        text={error ?? "It's in Documents › FLOAT. Keep it there: the browser needs it."}
+        text={error ?? folder ?? "It's in Documents › FLOAT. Keep it there: the browser needs it."}
         action={copied === "folder" ? "Copied" : "Copy folder"}
         onAction={() => copy("folder", saveCompanionFiles(false).then((dir) => `${dir}\\chrome-extension`))}
       />

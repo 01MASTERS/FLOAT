@@ -8,11 +8,17 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use windows::Devices::Bluetooth::{BluetoothConnectionStatus, BluetoothDevice, BluetoothLEDevice};
 use windows::Devices::Enumeration::DeviceInformation;
-use windows::core::HSTRING;
+use windows::core::{GUID, HSTRING, PCWSTR};
 use windows::Devices::Radios::{Radio, RadioAccessStatus, RadioKind, RadioState};
 use windows::Devices::WiFi::{WiFiAccessStatus, WiFiAdapter, WiFiConnectionStatus, WiFiReconnectionKind};
 use windows::Networking::Connectivity::{NetworkAuthenticationType, NetworkInformation};
 use windows::Security::Credentials::PasswordCredential;
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::NetworkManagement::WiFi::{
+    dot11_BSS_type_any, dot11_radio_state_off, dot11_radio_state_on, wlan_connection_mode_profile, wlan_intf_opcode_radio_state,
+    WlanCloseHandle, WlanConnect, WlanEnumInterfaces, WlanFreeMemory, WlanGetProfileList, WlanOpenHandle, WlanSetInterface,
+    WLAN_CONNECTION_PARAMETERS, WLAN_PHY_RADIO_STATE,
+};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
 const POLL_EVERY: Duration = Duration::from_secs(3);
@@ -91,7 +97,8 @@ fn read_network() -> (Option<String>, Option<u8>, Option<String>) {
             .and_then(|d| d.GetConnectedSsid())
             .map(|s| s.to_string())
             .ok()
-            .filter(|s| !s.is_empty());
+            .filter(|s| !s.is_empty())
+            .or_else(|| profile.ProfileName().ok().map(|s| s.to_string()).filter(|s| !s.is_empty()));
         let signal = profile.GetSignalBars().and_then(|b| b.Value()).ok();
         (ssid, signal, None)
     } else {
@@ -187,11 +194,19 @@ pub async fn set_radio(app: AppHandle, kind: String, on: bool) -> Result<Connect
             "bluetooth" => RadioKind::Bluetooth,
             _ => return Err(format!("unknown radio {kind}")),
         };
-        let radio = radio(kind).ok_or("radio not available")?;
         let target = if on { RadioState::On } else { RadioState::Off };
-        let status = radio.SetStateAsync(target).and_then(|op| op.get()).map_err(|e| e.to_string())?;
-        if status != RadioAccessStatus::Allowed {
-            return Err("Windows did not allow changing this radio".into());
+        let set = radio(kind).ok_or("radio not available".to_string()).and_then(|radio| {
+            match radio.SetStateAsync(target).and_then(|op| op.get()) {
+                Ok(RadioAccessStatus::Allowed) => Ok(()),
+                Ok(_) => Err("Windows did not allow changing this radio".to_string()),
+                Err(e) => Err(e.to_string()),
+            }
+        });
+        // Wi-Fi has an older switch as well, which asks no one.
+        if let Err(e) = set {
+            if kind != RadioKind::WiFi || !wlan(|w| w.set_radio(on)).unwrap_or(false) {
+                return Err(e);
+            }
         }
         Ok(read_state())
     })
@@ -201,8 +216,8 @@ pub async fn set_radio(app: AppHandle, kind: String, on: bool) -> Result<Connect
 }
 
 fn settings_page_uri(page: &str) -> Result<String, String> {
-    const PAGES: [&str; 8] =
-        ["network-wifi", "network-mobilehotspot", "nightlight", "bluetooth", "sound", "batterysaver", "notifications", "privacy-notifications"];
+    const PAGES: [&str; 9] =
+        ["privacy-location", "network-wifi", "network-mobilehotspot", "nightlight", "bluetooth", "sound", "batterysaver", "notifications", "privacy-notifications"];
     if PAGES.contains(&page) {
         Ok(format!("ms-settings:{page}"))
     } else {
@@ -230,12 +245,101 @@ pub struct WifiNetwork {
     signal: u8,
     secured: bool,
     connected: bool,
+    /// From Windows' list of known networks; whether it is near isn't known.
+    saved: bool,
+}
+
+/// Windows' own Wi-Fi service. With location off it still switches the radio,
+/// names the saved networks and joins them; only what is near stays secret.
+struct Wlan {
+    handle: HANDLE,
+    interface: GUID,
+}
+
+fn wlan<T>(f: impl FnOnce(&Wlan) -> T) -> Option<T> {
+    unsafe {
+        let (mut version, mut handle) = (0, HANDLE::default());
+        if WlanOpenHandle(2, None, &mut version, &mut handle) != 0 {
+            return None;
+        }
+        let mut list = std::ptr::null_mut();
+        let found = WlanEnumInterfaces(handle, None, &mut list) == 0 && !list.is_null() && (*list).dwNumberOfItems > 0;
+        let result = found.then(|| f(&Wlan { handle, interface: (*list).InterfaceInfo[0].InterfaceGuid }));
+        if !list.is_null() {
+            WlanFreeMemory(list as _);
+        }
+        WlanCloseHandle(handle, None);
+        result
+    }
+}
+
+impl Wlan {
+    fn set_radio(&self, on: bool) -> bool {
+        let state = if on { dot11_radio_state_on } else { dot11_radio_state_off };
+        let radio = WLAN_PHY_RADIO_STATE { dwPhyIndex: 0, dot11SoftwareRadioState: state, dot11HardwareRadioState: state };
+        unsafe { WlanSetInterface(self.handle, &self.interface, wlan_intf_opcode_radio_state, std::mem::size_of_val(&radio) as u32, &radio as *const _ as _, None) == 0 }
+    }
+
+    /// The networks Windows knows, in the order it prefers them.
+    fn saved(&self) -> Vec<String> {
+        unsafe {
+            let mut list = std::ptr::null_mut();
+            if WlanGetProfileList(self.handle, &self.interface, None, &mut list) != 0 || list.is_null() {
+                return Vec::new();
+            }
+            let names = std::slice::from_raw_parts((*list).ProfileInfo.as_ptr(), (*list).dwNumberOfItems as usize)
+                .iter()
+                .map(|p| String::from_utf16_lossy(&p.strProfileName).trim_end_matches('\0').to_string())
+                .collect();
+            WlanFreeMemory(list as _);
+            names
+        }
+    }
+
+    fn join(&self, profile: &str) -> bool {
+        let name = HSTRING::from(profile);
+        let how = WLAN_CONNECTION_PARAMETERS {
+            wlanConnectionMode: wlan_connection_mode_profile,
+            strProfile: PCWSTR(name.as_ptr()),
+            dot11BssType: dot11_BSS_type_any,
+            ..Default::default()
+        };
+        unsafe { WlanConnect(self.handle, &self.interface, &how, None) == 0 }
+    }
+}
+
+const NO_LOCATION: &str = "location-off";
+
+fn saved_networks() -> Vec<WifiNetwork> {
+    let here = read_network().0;
+    let mut saved: Vec<_> = wlan(|w| w.saved())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|ssid| WifiNetwork { connected: here.as_ref() == Some(&ssid), ssid, signal: 0, secured: true, saved: true })
+        .collect();
+    // The rest stays in Windows' order.
+    saved.sort_by_key(|n| !n.connected);
+    saved
+}
+
+/// Join a network Windows knows, and wait until it is there.
+fn join_saved(ssid: &str) -> Result<ConnectivityState, String> {
+    if !wlan(|w| w.join(ssid)).unwrap_or(false) {
+        return Err(format!("Windows couldn't start connecting to {ssid}"));
+    }
+    for _ in 0..30 {
+        std::thread::sleep(Duration::from_millis(500));
+        if read_network().0.as_deref() == Some(ssid) {
+            return Ok(read_state());
+        }
+    }
+    Err(format!("{ssid} doesn't seem to be near"))
 }
 
 fn wifi_adapter() -> Result<WiFiAdapter, String> {
     let access = WiFiAdapter::RequestAccessAsync().and_then(|op| op.get()).map_err(|e| e.to_string())?;
     if access != WiFiAccessStatus::Allowed {
-        return Err("Windows has not allowed FLOAT to see Wi-Fi networks (check Location and Wi-Fi privacy settings)".into());
+        return Err(NO_LOCATION.into());
     }
     let adapters = WiFiAdapter::FindAllAdaptersAsync().and_then(|op| op.get()).map_err(|e| e.to_string())?;
     let first = adapters.into_iter().next();
@@ -267,6 +371,7 @@ fn list_networks(adapter: &WiFiAdapter) -> Vec<WifiNetwork> {
                 ssid,
                 signal,
                 secured,
+                saved: false,
             }),
         }
     }
@@ -279,7 +384,10 @@ fn list_networks(adapter: &WiFiAdapter) -> Vec<WifiNetwork> {
 #[tauri::command]
 pub async fn wifi_networks(rescan: bool) -> Result<Vec<WifiNetwork>, String> {
     blocking(move || {
-        let adapter = wifi_adapter()?;
+        let adapter = match wifi_adapter() {
+            Err(e) if e == NO_LOCATION => return Ok(saved_networks()),
+            adapter => adapter?,
+        };
         if rescan {
             let _ = adapter.ScanAsync().and_then(|op| op.get());
         }
@@ -293,7 +401,10 @@ pub async fn wifi_networks(rescan: bool) -> Result<Vec<WifiNetwork>, String> {
 #[tauri::command]
 pub async fn wifi_connect(app: AppHandle, ssid: String, password: Option<String>) -> Result<ConnectivityState, String> {
     let state = blocking(move || -> Result<ConnectivityState, String> {
-        let adapter = wifi_adapter()?;
+        let adapter = match wifi_adapter() {
+            Err(e) if e == NO_LOCATION => return join_saved(&ssid),
+            adapter => adapter?,
+        };
         let network = adapter
             .NetworkReport()
             .and_then(|r| r.AvailableNetworks())
@@ -660,6 +771,15 @@ mod tests {
             state.bluetooth.devices,
             state.wired
         );
+    }
+
+    #[test]
+    #[ignore = "reads real hardware"]
+    fn lists_saved_networks_without_location() {
+        com_init();
+        let saved = saved_networks();
+        println!("saved: {}, connected first: {:?}", saved.len(), saved.first().map(|n| n.connected));
+        assert!(saved.iter().all(|n| n.saved && !n.ssid.is_empty() && !n.ssid.contains('\0')));
     }
 
     /// Lists (never changes) nearby networks.

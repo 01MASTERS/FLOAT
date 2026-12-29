@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { ArrowDownCircle } from "lucide-react";
 import type { Season } from "../../services/messages";
-import type { IdleClock, IslandPet as Pet } from "../../services/settings";
-import { IslandPet, isNight } from "./IslandPet";
+import type { IdleClock } from "../../services/settings";
 import { timeText, useClock } from "./clock";
 import { LittleBurst } from "./NewYear";
 import { LittleTree } from "./Winter";
@@ -13,7 +12,6 @@ interface IdleNotchProps {
   clock?: IdleClock;
   newVersion?: string | null;
   season?: Season | null;
-  pet?: Pet;
 }
 
 // Time and date take turns this often when both are shown.
@@ -22,7 +20,7 @@ const TURN_MS = 4000;
 const dateText = (d: Date) => d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
 
 /** The notch with nothing live: blank at rest (or the time, if chosen), time and date on hover. */
-export const IdleNotch: React.FC<IdleNotchProps> = ({ isPreview, hasUnread, clock = "off", newVersion = null, season = null, pet = "off" }) => {
+export const IdleNotch: React.FC<IdleNotchProps> = ({ isPreview, hasUnread, clock = "off", newVersion = null, season = null }) => {
   const [showDate, setShowDate] = useState(false);
   const resting = !isPreview && clock !== "off";
   const { now, seconds } = useClock(isPreview || resting);
@@ -50,7 +48,6 @@ export const IdleNotch: React.FC<IdleNotchProps> = ({ isPreview, hasUnread, cloc
             {clock === "timeDate" && <span className={`idle-clock-text ${showDate ? "on" : ""}`}>{dateText(now)}</span>}
           </span>
         )}
-        <IslandPet pet={pet} mood={isNight() ? "sleep" : "idle"} />
         {update}
         {hasUnread && <span className="idle-notch-unread" aria-label="Unread notifications" />}
         {season && (

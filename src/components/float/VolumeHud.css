@@ -47,7 +47,7 @@
 .volume-hud-value {
   min-width: 30px;
   text-align: right;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--float-text-secondary);

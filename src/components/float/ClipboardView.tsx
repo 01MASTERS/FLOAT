@@ -24,7 +24,8 @@ function timeAgo(at: number): string {
 }
 
 /** Recent copies; click one to copy it again. */
-export const ClipboardView: React.FC<{ header?: React.ReactNode }> = ({ header }) => {
+/** Its first line leaves room for the tray's switch. */
+export const ClipboardView: React.FC = () => {
   const [entries, setEntries] = useState<ClipboardEntry[]>([]);
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [enabled, setEnabled] = useState(() => loadSettings().clipboardHistory);
@@ -58,8 +59,7 @@ export const ClipboardView: React.FC<{ header?: React.ReactNode }> = ({ header }
 
   return (
     <div className="view clip-view">
-      <div className="view-header">
-        {header ?? <span className="view-title">Clipboard</span>}
+      <div className="view-header tray-line">
         <span className="view-hint">{pasteKey ? `${pasteKey} pastes from here anywhere` : ""}</span>
         {entries.length > 0 && (
           <button

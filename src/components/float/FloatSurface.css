@@ -97,8 +97,17 @@
   transition: background 0.15s ease, color 0.15s ease;
 }
 
+.float-surface-nav-btn svg {
+  transition: scale 0.4s var(--spring), translate 0.4s var(--spring);
+}
+
 .float-surface-nav-btn:hover {
   color: var(--text-1);
+}
+
+.float-surface-nav-btn:hover svg {
+  scale: 1.14;
+  translate: 0 -1px;
 }
 
 .float-surface-nav-btn.update {
@@ -110,6 +119,31 @@
   color: var(--text-1);
 }
 
+/* The tile behind the open tab slides over to the next one. */
+@supports (anchor-scope: --tab) {
+  .float-surface-top-bar {
+    anchor-scope: --tab;
+  }
+
+  .float-surface-nav-btn.active {
+    anchor-name: --tab;
+    background: none;
+  }
+
+  .float-surface-top-bar:has(.float-surface-nav-btn.active)::before {
+    content: "";
+    position: absolute;
+    position-anchor: --tab;
+    top: anchor(top);
+    left: anchor(left);
+    width: anchor-size(width);
+    height: anchor-size(height);
+    border-radius: 9px;
+    background: var(--fill-2);
+    transition: left 0.45s var(--spring), opacity 0.18s ease;
+  }
+}
+
 /* A quiet dot, not a count: the list itself shows how many. */
 .float-nav-badge {
   position: absolute;
@@ -119,6 +153,7 @@
   height: 6px;
   border-radius: 50%;
   background: var(--tint);
+  animation: pop-in 0.45s var(--spring) backwards;
 }
 
 /* ---- Body ---- */

@@ -22,11 +22,11 @@
   /* ---- Design system ----
      One scale each for type, spacing, corner radii, fills and text, so every
      view reads as the same calm system. Color is reserved for meaning. */
-  --t-caption: 11px;
-  --t-footnote: 12px;
-  --t-body: 13px;
-  --t-headline: 15px;
-  --t-title: 20px;
+  --t-caption: 11.5px;
+  --t-footnote: 12.5px;
+  --t-body: 13.5px;
+  --t-headline: 16px;
+  --t-title: 21px;
 
   --s-1: 4px;
   --s-2: 8px;
@@ -40,8 +40,8 @@
   --r-control: 9px;
 
   --text-1: rgba(255, 255, 255, 0.96);
-  --text-2: rgba(235, 235, 245, 0.6);
-  --text-3: rgba(235, 235, 245, 0.3);
+  --text-2: rgba(235, 235, 245, 0.68);
+  --text-3: rgba(235, 235, 245, 0.42);
 
   --fill-1: rgba(255, 255, 255, 0.06);
   --fill-2: rgba(255, 255, 255, 0.1);
@@ -67,7 +67,8 @@
   --float-radius-pill: 24px;
   --float-radius-surface: 28px;
 
-  /* Animation */
+  /* Animation. The spring runs a little past its goal and settles. */
+  --spring: linear(0, 0.2 7%, 0.62 17%, 0.94 27%, 1.055 36%, 1.07 43%, 1.02 57%, 0.995 70%, 1);
   --float-transition: 200ms ease;
   --float-anim-scale-hover: 1.012;
   --float-anim-presence-scale: 1.006;
@@ -123,8 +124,9 @@ body {
   font-family: var(--float-font);
   color: var(--float-text-primary);
   font-size: var(--t-body);
-  letter-spacing: -0.006em;
-  font-feature-settings: "cv11", "ss03";
+  /* Drawn for small sizes when small, and for large ones when large. */
+  font-optical-sizing: auto;
+  font-feature-settings: "ss03", "calt";
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   user-select: none;
@@ -191,4 +193,35 @@ body {
 
 .float-shell.capsule .split-bubble {
   corner-shape: round;
+}
+
+/* ---- Small movements ---- */
+@keyframes pop-in {
+  from {
+    scale: 0.4;
+  }
+}
+
+/* What just switched on gives a little jump. */
+.cc-tile.on > .cc-icon,
+.cc-connection.on .cc-badge,
+.task-check.checked svg,
+.chip.on {
+  animation: pop-in 0.45s var(--spring);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+  }
+
+  .cc-tile.on > .cc-icon,
+  .cc-connection.on .cc-badge,
+  .task-check.checked svg,
+  .chip.on,
+  .float-nav-badge {
+    animation: none;
+  }
 }

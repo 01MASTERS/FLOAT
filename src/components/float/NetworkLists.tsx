@@ -36,6 +36,7 @@ import {
 } from "../../platform";
 import { AppIcon } from "./AppIcon";
 import { Bar } from "./Bar";
+import { Swap } from "./Swap";
 import "./NetworkLists.css";
 
 const Header: React.FC<{ title: string; onBack: () => void; right?: React.ReactNode }> = ({ title, onBack, right }) => (
@@ -149,6 +150,22 @@ export const WifiList: React.FC<{ onBack: () => void; onConnected: (s: Connectiv
       <div className="nl-list">
         {networks === null && <div className="nl-empty">Looking for networks…</div>}
         {networks?.length === 0 && !scanning && <div className="nl-empty">No networks found</div>}
+        {networks?.some((n) => n.saved) && (
+          <div className="nl-note">
+            Location is off, so Windows only tells FLOAT which networks it knows.
+            <button
+              type="button"
+              className="nl-action"
+              onClick={(e) => {
+                e.stopPropagation();
+                openSettingsPage("privacy-location");
+              }}
+              data-no-drag="true"
+            >
+              Turn it on
+            </button>
+          </div>
+        )}
         {networks?.map((n) => (
           <div key={n.ssid} className={`nl-row-wrap ${askPassword === n.ssid ? "open" : ""}`}>
             <button
@@ -161,11 +178,11 @@ export const WifiList: React.FC<{ onBack: () => void; onConnected: (s: Connectiv
               }}
               data-no-drag="true"
             >
-              <SignalBars bars={n.signal} />
+              {!n.saved && <SignalBars bars={n.signal} />}
               <span className="nl-name">{n.ssid}</span>
-              {n.secured && <LockIcon />}
+              {n.secured && !n.saved && <LockIcon />}
               <span className="nl-state">
-                {busy === n.ssid ? "Connecting…" : n.connected ? "Connected" : ""}
+                {busy === n.ssid ? "Connecting…" : n.connected ? "Connected" : n.saved ? "Saved" : ""}
               </span>
             </button>
             {askPassword === n.ssid && (
@@ -332,6 +349,7 @@ export const SoundView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
         }
       />
       {error && <div className="nl-error" role="alert">{error}</div>}
+      <Swap at={tab === "output" ? 0 : 1}>
       {tab === "apps" ? (
         <div key="apps" className="nl-list sound-grid">
           {mixer?.length === 0 && <div className="nl-empty">No app is playing sound</div>}
@@ -417,6 +435,7 @@ export const SoundView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
           </div>
         </>
       )}
+      </Swap>
     </div>
   );
 };

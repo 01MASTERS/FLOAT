@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Pause, Play, RotateCcw } from "lucide-react";
 import { timer, TimerMode, useTimerState } from "../../activities/timerStore";
 import { TimerReadout } from "./Timer";
@@ -31,6 +32,7 @@ export const TimerView: React.FC = () => {
   const [custom, setCustom] = useState(loadCustom);
   const minRef = useRef<HTMLInputElement>(null);
   const shown = state.active ? state.mode : mode;
+  const still = useReducedMotion();
 
   useEffect(() => {
     try {
@@ -69,14 +71,24 @@ export const TimerView: React.FC = () => {
         </div>
       </div>
 
-      <div className="timer-stage">
+      <div className={`timer-stage ${state.active && !state.running ? "paused" : ""}`}>
+        <AnimatePresence mode="popLayout" initial={false}>
+          <motion.div
+            key={state.active ? "going" : shown}
+            className="timer-face"
+            // Starting lifts it off; ending lets it settle back.
+            initial={still ? false : { opacity: 0, scale: state.active ? 0.86 : 1.08, y: state.active ? 14 : -10, filter: "blur(6px)" }}
+            animate={{ opacity: 1, scale: 1, y: 0, filter: "blur(0px)" }}
+            exit={still ? { opacity: 0 } : { opacity: 0, scale: state.active ? 1.08 : 0.9, y: state.active ? -12 : 10, filter: "blur(6px)", transition: { duration: 0.16 } }}
+            transition={{ type: "spring", stiffness: 420, damping: 26, filter: { duration: 0.2 }, opacity: { duration: 0.2 } }}
+          >
         {state.active ? (
           <>
             <TimerReadout state={state} className="timer-big" />
             <div className="timer-actions">
               <button
                 type="button"
-                className="round-btn"
+                className="round-btn timer-reset"
                 onClick={(e) => {
                   e.stopPropagation();
                   timer.reset(shown);
@@ -98,9 +110,9 @@ export const TimerView: React.FC = () => {
                 aria-label={state.running ? "Pause" : "Resume"}
               >
                 {state.running ? (
-                  <Pause size={18} fill="currentColor" strokeWidth={0} />
+                  <Pause key="pause" className="timer-icon-swap" size={18} fill="currentColor" strokeWidth={0} />
                 ) : (
-                  <Play size={18} fill="currentColor" strokeWidth={0} />
+                  <Play key="play" className="timer-icon-swap" size={18} fill="currentColor" strokeWidth={0} />
                 )}
               </button>
             </div>
@@ -189,6 +201,8 @@ export const TimerView: React.FC = () => {
             </div>
           </>
         )}
+          </motion.div>
+        </AnimatePresence>
       </div>
     </div>
   );

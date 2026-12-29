@@ -1,15 +1,17 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import "@fontsource-variable/inter";
+import "@fontsource-variable/inter/opsz.css";
 import "./index.css";
 import { invoke } from "@tauri-apps/api/core";
 import { loadSettings, applySettingsToDOM, applySettingsToNative, applySavedShortcuts } from "./services/settings";
 import { flushToDisk, hydrateFromDisk } from "./services/persist";
 import { listen } from "@tauri-apps/api/event";
+import { feelPresses } from "./components/float/press";
 
 // Copy Text's overlay and Settings are their own windows, loading this same page.
 const isTextGrab = window.location.hash === "#textgrab";
 const isSettings = window.location.hash.startsWith("#settings");
+feelPresses();
 
 // FLOAT is an app, not a web page: the web engine's own shortcuts (print,
 // save, find, reload, zoom, caret browsing...) must never fire. Editing keys

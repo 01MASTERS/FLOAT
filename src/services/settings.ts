@@ -44,6 +44,7 @@ export interface FloatSettings {
   visualStyle: VisualStyle;      // "auto" | "glass" | "black", default "auto"
   hideInFullscreen: boolean;     // hide the island while a fullscreen app is focused, default true
   autoHidePill: boolean;         // hide the pill off-screen until top-center hover, default false
+  autoHideSeconds: 0 | 1 | 3 | 5; // how long it stays first, default 0
   clipboardHistory: boolean;     // keep an in-memory clipboard history, default true
   syncedLyrics: boolean;         // fetch lyrics from LRCLIB (network, opt-in), default false
   openOnHover: boolean;          // hovering the notch opens the panel, default true
@@ -105,6 +106,7 @@ export const DEFAULT_FLOAT_SETTINGS: FloatSettings = {
   visualStyle: "auto",
   hideInFullscreen: true,
   autoHidePill: false,
+  autoHideSeconds: 0,
   clipboardHistory: true,
   syncedLyrics: false,
   openOnHover: true,
@@ -348,6 +350,7 @@ export function loadSettings(): FloatSettings {
       visualStyle,
       hideInFullscreen,
       autoHidePill: bool(parsed.autoHidePill, DEFAULT_FLOAT_SETTINGS.autoHidePill),
+      autoHideSeconds: ([0, 1, 3, 5] as const).find((n) => n === parsed.autoHideSeconds) ?? DEFAULT_FLOAT_SETTINGS.autoHideSeconds,
       clipboardHistory,
       syncedLyrics,
       openOnHover,
