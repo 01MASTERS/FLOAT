@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.6.2
+
+- **Open at login stays on.** Updating with the setup program's usual choices switched it off without a word. It now stays as you had it. Switched off in Task Manager or Windows' own Startup apps, FLOAT's switch says so too, and turning it on there works again.
+- **A shorter setup.** The "What's new" page is gone from the setup window; FLOAT tells you itself after a feature release.
+
 ## 3.6.1
 
 - **Replies that arrive.** A second message in the same chat no longer takes away the box you are writing in. Reply shows for messages from Chrome, Edge and Brave whose site takes replies; for Instagram, WhatsApp Web and other chat sites that don't, FLOAT copies what you write and opens the chat. Where an app only answers to Windows itself, there is no Reply button that fails.
